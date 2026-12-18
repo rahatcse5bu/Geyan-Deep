@@ -1,0 +1,24 @@
+@import 'tailwindcss';
+@import '../../shared/theme.css';
+
+/* Time left, drawn as a lamp wick: it shortens and the flame rides its tip. */
+.wick { height: 6px; border-radius: 3px; background: var(--color-mist); }
+.wick > div { position: relative; height: 100%; min-width: 6px; border-radius: 3px; background: var(--color-gold); transition: width 0.5s linear; }
+.wick > div::after {
+  content: '';
+  position: absolute;
+  right: -7px;
+  bottom: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 0 60% 60% 60%;
+  background: radial-gradient(circle at 65% 65%, #ffd75e 25%, var(--color-flame) 60%, var(--color-lamp));
+  transform: rotate(45deg);
+}
+
+@layer components {
+  .section-title { @apply mb-3 flex items-center gap-2.5 text-2xl font-bold; }
+  .section-title svg { @apply size-6 text-navy; }
+  .question { @apply scroll-mt-36 rounded-2xl border border-line bg-white p-4 shadow-card sm:p-6; }
+}
+.question :is(input, textarea, button) { scroll-margin-top: 9rem; }

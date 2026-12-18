@@ -1,0 +1,115 @@
+'use client';
+
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useState } from 'react';
+import { downloadCsv } from '@/lib/csv';
+import { ascii } from '@/lib/paste';
+import { Icon } from '@/lib/icons';
+import { Notice } from '@/lib/notice';
+import { LoginDetails, PasteStudents, showPhone, StudentForm } from '@/lib/student-form';
+import { batchLabel } from '@/lib/batch';
+import type { Batch, Login, StudentListed } from '@/lib/types';
+import { Empty, Loading, Page, Quiet, Search, Share, useApi } from '@/lib/ui';
+
+const rate = (s: StudentListed) => (s.marked ? s.attended / s.marked : 2);
+const SORTS: Record<string, [string, (a: StudentListed, b: StudentListed) => number]> = {
+  code: ['ID', (a, b) => a.code - b.code],
+  name: ['Name', (a, b) => a.name.localeCompare(b.name)],
+  low: ['Lowest attendance', (a, b) => rate(a) - rate(b)],
+};
+
+function Students() {
+  const { data, error, reload } = useApi<StudentListed[]>('/students');
+  const batches = useApi<Batch[]>('/batches');
+  const [batch, setBatch] = useState(useSearchParams().get('batch') ?? '');
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState('code');
+  const [open, setOpen] = useState<'add' | 'paste' | 'notice' | null>(null);
+  const [logins, setLogins] = useState<Login[] | null>(null);
+
+  const term = ascii(search.trim().toLowerCase());
+  const shown = data?.filter((s) =>
+    (!batch || s.batch?._id === batch) &&
+    (!term || [s.name, s.guardianName, String(s.code), s.guardianPhone, s.phone, showPhone(s.guardianPhone), showPhone(s.phone)].some((v) => ascii(v.toLowerCase()).includes(term))))
+    .sort(SORTS[sort][1]);
+  const chosen = batches.data?.find((b) => b._id === batch);
+  const buttons = (
+    <>
+      <button className="btn" onClick={() => setOpen('paste')}><Icon name="paste" /> Add from Excel</button>
+      <button className="btn btn-main" onClick={() => setOpen('add')}><Icon name="plus" /> Add student</button>
+    </>
+  );
+
+  function pick(id: string) {
+    setBatch(id);
+    // Kept in the address, so Back from a student returns to the same batch.
+    window.history.replaceState(null, '', id ? `?batch=${id}` : '/students');
+  }
+
+  return (
+    <Page title="Students" action={!!data?.length && buttons}>
+      {!!data?.length && (
+        <div className="card mb-2 grid gap-3 p-4 sm:grid-cols-[2fr_1fr_1fr]">
+          <Search label="Search name, ID or phone" value={search} onChange={setSearch} />
+          <select aria-label="Batch" className="field" value={batch} onChange={(e) => pick(e.target.value)}>
+            <option value="">All batches</option>
+            {batches.data?.map((b) => <option key={b._id} value={b._id}>{batchLabel(b)}</option>)}
+          </select>
+          <select aria-label="Sort by" className="field" value={sort} onChange={(e) => setSort(e.target.value)}>
+            {Object.entries(SORTS).map(([key, [label]]) => <option key={key} value={key}>Sort: {label}</option>)}
+          </select>
+        </div>
+      )}
+      {!shown ? <Loading error={error} /> : !data!.length ? (
+        <Empty title="No students yet"><p>Each student gets an ID and PIN for the exam website.</p><div className="flex flex-wrap justify-center gap-2">{buttons}</div></Empty>
+      ) : (
+        <>
+          <div className="mb-1 flex flex-wrap items-center gap-x-2">
+            <p className="grow" role="status">{shown.length} {shown.length === 1 ? 'student' : 'students'}</p>
+            <Quiet icon="message" disabled={!shown.length || (!!batch && !chosen)} onClick={() => setOpen('notice')}>{term ? `Message matching guardians (${shown.length})` : `Message ${chosen ? batchLabel(chosen) : 'all'} guardians`}</Quiet>
+            <Quiet
+              icon="download" disabled={!shown.length}
+              onClick={() => downloadCsv(chosen ? `Students ${batchLabel(chosen)}` : 'Students', [
+                ['ID', 'Name', 'Batch', 'Guardian', 'Guardian phone', 'Student phone', 'Classes attended', 'Classes marked'],
+                ...shown.map((s) => [s.code, s.name, batchLabel(s.batch), s.guardianName, showPhone(s.guardianPhone), showPhone(s.phone), s.attended, s.marked]),
+              ])}
+            >
+              Save as file
+            </Quiet>
+          </div>
+          {!shown.length ? (
+            <Empty title="No students match"><button className="btn" onClick={() => { setSearch(''); pick(''); }}>Show all students</button></Empty>
+          ) : (
+            <div className="panel">
+              <div aria-hidden className="hidden grid-cols-[3rem_2fr_1.5fr_8rem_8rem] gap-x-3 bg-mist/70 px-4 py-3 text-sm font-semibold text-muted lg:grid">
+                <span>ID</span><span>Student</span><span>Batch</span><span>Guardian phone</span><span>Attendance</span>
+              </div>
+              <ul className="divide-y divide-line">
+                {shown.map((s) => (
+                  <li key={s._id}>
+                    <Link href={`/students/${s._id}`} className="grid grid-cols-[3rem_1fr_auto] items-center gap-x-3 px-4 py-3 hover:bg-mist focus-visible:-outline-offset-4 lg:grid-cols-[3rem_2fr_1.5fr_8rem_8rem]">
+                      <span className="text-muted tabular-nums">{s.code}</span>
+                      <span className="min-w-0 font-semibold">{s.name}<span className="block font-normal text-muted lg:hidden">{batchLabel(s.batch)}</span></span>
+                      <span className="hidden lg:block">{batchLabel(s.batch)}</span>
+                      <span className="hidden tabular-nums lg:block">{showPhone(s.guardianPhone)}</span>
+                      <span>{s.marked ? <><span className="sr-only">Attendance </span><Share part={s.attended} whole={s.marked} low={75} /></> : <span className="text-sm">No classes yet</span>}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+      {open === 'add' && <StudentForm batch={batch} onClose={() => setOpen(null)} onSaved={(created) => { if (created) setLogins([created]); reload(); }} />}
+      {open === 'paste' && <PasteStudents batch={batch} onClose={() => setOpen(null)} onSaved={(created) => { setLogins(created); reload(); }} />}
+      {open === 'notice' && <Notice batch={chosen} matches={term ? shown?.map((s) => s._id) : undefined} onClose={() => setOpen(null)} />}
+      {logins && <LoginDetails logins={logins} onClose={() => setLogins(null)} />}
+    </Page>
+  );
+}
+
+export default function StudentsPage() {
+  return <Suspense><Students /></Suspense>;
+}

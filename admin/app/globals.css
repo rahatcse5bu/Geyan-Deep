@@ -1,0 +1,28 @@
+@import 'tailwindcss';
+@import '../../shared/theme.css';
+
+html { scroll-padding-bottom: 11rem; }
+@layer components {
+  .dialog { @apply m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-3xl bg-white p-5 text-ink shadow-float backdrop:bg-ink/50 backdrop:backdrop-blur-xs sm:p-7; }
+  .toast { @apply pointer-events-auto flex items-center gap-2 rounded-md bg-ink px-4 py-3 font-medium text-white shadow-lg; animation: rise 0.2s ease-out; }
+  /* Stays in view while working down a long list, above the phone menu. */
+  .savebar { @apply sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-10 mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-white p-3 shadow-lg md:bottom-4; }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(-8px); } }
+
+@layer components {
+  .panel > li { @apply transition-colors hover:bg-mist/30; }
+  .panel > li > a:focus-visible { outline-offset: -4px; }
+  .btn-quiet.text-lamp { @apply hover:bg-[#ffeff0]; }
+  .metrics { @apply grid grid-cols-2 gap-3 lg:grid-cols-4; }
+  .metrics > div { @apply rounded-2xl border border-line bg-white p-4 shadow-card sm:p-5; }
+  .metrics dt { @apply mb-1 font-medium text-muted; }
+  .metrics dd { @apply text-xl font-bold; }
+  .metrics dd a { @apply text-base; }
+  .records { @apply grid gap-4; }
+  .records > li { @apply rounded-2xl border border-line bg-white px-5 pt-5 pb-2 shadow-card; }
+  .records > li > div:last-child { @apply mt-4 ml-0 border-t border-line pt-2; }
+}
+@media (max-height: 500px) {
+  .savebar { position: static; }
+}

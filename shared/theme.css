@@ -1,0 +1,54 @@
+@theme {
+  --font-sans: var(--font-anek), system-ui, sans-serif;
+  --color-ink: #133742;
+  --color-navy: #006c65;
+  --color-plum: #134953;
+  --color-leaf: #117452;
+  --color-mist: #e6f5ef;
+  --color-line: #d9e5e3;
+  --color-muted: #526b71;
+  --color-gold: #eba735;
+  --color-flame: #d07705;
+  --color-lamp: #ac3045;
+  --color-amber: #895109;
+  --shadow-card: 0 3px 12px #0e3f4610, 0 1px 2px #0e3f4606;
+  --shadow-float: 0 20px 60px -14px #154e4926, 0 5px 15px #154e4908;
+}
+
+@layer base {
+  html { color-scheme: light; scroll-padding-block: 1rem; }
+  body { @apply bg-[#f5f9f8] text-ink antialiased; overflow-wrap: anywhere; }
+  button:enabled, summary, select, label:has(input:is([type='radio'],[type='checkbox']):enabled) { cursor: pointer; }
+  button, a, input, select, textarea, summary { transition: background-color .16s, color .16s, border-color .16s, box-shadow .16s; }
+  :focus-visible { outline: 3px solid var(--color-flame); outline-offset: 2px; }
+  :disabled { cursor: not-allowed; }
+  label, fieldset, select, input, textarea { min-width: 0; }
+  dialog { overscroll-behavior: contain; }
+  html:has(dialog[open]) { overflow: hidden; }
+  ::selection { background: #bde7da; color: var(--color-ink); }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+}
+
+@layer components {
+  .btn, .btn-quiet { @apply inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-xl font-semibold leading-snug disabled:opacity-50; }
+  .btn { @apply border border-[#cbdcda] bg-white px-4 py-2 text-ink shadow-xs hover:border-navy hover:bg-mist active:bg-line; }
+  .btn-main, .btn-on { @apply border-navy bg-navy text-white shadow-sm hover:border-ink hover:bg-ink active:bg-plum; }
+  .btn-leaf { @apply border-leaf bg-leaf text-white hover:border-ink hover:bg-ink active:bg-plum; }
+  .btn-delete { @apply border-lamp bg-lamp text-white hover:border-ink hover:bg-ink; }
+  .btn-quiet { @apply gap-1.5 rounded-lg px-2.5 text-base text-navy hover:bg-mist active:bg-line; }
+  .card, .panel { @apply rounded-2xl border border-line bg-white shadow-card; }
+  .panel { @apply divide-y divide-line overflow-hidden; }
+  .field { @apply block min-h-11 w-full rounded-xl border border-[#b5cac9] bg-white px-3.5 py-2 text-ink placeholder:text-[#667b80] hover:border-muted focus:border-navy focus:ring-3 focus:ring-navy/15 focus:outline-none disabled:bg-line; }
+  .error { @apply rounded-xl border border-lamp/15 bg-[#fff0f1] px-4 py-3 font-medium text-lamp; }
+  .skeleton { @apply h-6 rounded-lg bg-line; animation: breathe 1.4s ease-in-out infinite; }
+  .welcome {
+    background: radial-gradient(ellipse at 10% 72%, #def4eb 0, transparent 56%),
+                radial-gradient(ellipse at 95% 8%, #fff5dc 0, transparent 46%), #f8fbf6;
+  }
+  .signin { @apply w-full rounded-[1.65rem] border border-white bg-white p-6 shadow-float sm:p-10; }
+  .signin .field { @apply min-h-14 rounded-xl; }
+  .signin .btn-main { @apply min-h-14 text-xl shadow-md shadow-navy/15; }
+}
+@keyframes breathe { 50% { opacity: .45; } }

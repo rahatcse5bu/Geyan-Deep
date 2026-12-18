@@ -1,0 +1,261 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongo, app, base;
+const day = 86_400_000;
+const iso = (ms) => new Date(Date.now() + ms).toISOString();
+
+/** A browser-like client with its own cookies. */
+function client() {
+  const cookies = new Map();
+  return async (method, path, body) => {
+    const res = await fetch(base + path, {
+      method,
+      headers: { 'content-type': 'application/json', cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join('; ') },
+      body: body && JSON.stringify(body),
+    });
+    for (const c of res.headers.getSetCookie()) {
+      const [pair] = c.split(';');
+      cookies.set(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1));
+    }
+    return { status: res.status, body: await res.json() };
+  };
+}
+
+const admin = client();
+const ok = async (promise) => {
+  const r = await promise;
+  assert.ok(r.status < 300, JSON.stringify(r));
+  return r.body;
+};
+const mcq = { type: 'mcq', text: 'Past of go?', options: ['goed', 'went'], correct: 1, marks: 2 };
+const written = { type: 'written', text: 'Write a sentence.', options: [], correct: null, marks: 5 };
+const examBody = (extra) => ({
+  title: 'Tense', instructions: '', batches: [], openLink: false,
+  startsAt: iso(-day), endsAt: iso(day), durationMinutes: 30, negativeMarks: 0, shuffle: false, questions: [mcq, written], ...extra,
+});
+let batchA, batchB, rina, karim;
+
+before(async () => {
+  mongo = await MongoMemoryServer.create();
+  Object.assign(process.env, {
+    MONGO_URL: mongo.getUri('test'), JWT_SECRET: 'x'.repeat(32), ADMIN_EMAIL: 'admin@test.local', ADMIN_PASSWORD: 'test-password',
+  });
+  const { createApp } = await import('../dist/app.js');
+  app = await createApp();
+  await app.listen(0, '127.0.0.1');
+  base = `http://127.0.0.1:${app.getHttpServer().address().port}/api`;
+
+  await ok(admin('POST', '/admin/login', { email: 'Admin@test.local', password: 'test-password' }));
+  batchA = await ok(admin('POST', '/batches', { name: 'A', schedule: '' }));
+  batchB = await ok(admin('POST', '/batches', { name: 'B', schedule: '' }));
+  const s = { phone: '', guardianName: '', guardianPhone: '০১৭১২-৩৪৫৬৭৮' };
+  rina = await ok(admin('POST', '/students', { ...s, name: 'Rina', batch: batchA._id }));
+  karim = await ok(admin('POST', '/students', { ...s, name: 'Karim', batch: batchB._id }));
+});
+after(async () => {
+  await app?.close();
+  await mongo?.stop();
+});
+
+const login = async (s) => {
+  const c = client();
+  await ok(c('POST', '/portal/login', { code: String(s.code), pin: s.pin }));
+  return c;
+};
+
+test('admin routes refuse visitors and students', async () => {
+  const student = await login(rina);
+  for (const c of [client(), student]) {
+    for (const path of ['/students', '/batches', '/exams', `/students/${rina._id}`, '/admin/me']) {
+      assert.equal((await c('GET', path)).status, 401, path);
+    }
+  }
+});
+
+test('phones are stored ready for WhatsApp and bad ones are refused', async () => {
+  assert.equal(rina.guardianPhone, '8801712345678');
+  const bad = await admin('POST', '/students', { name: 'X', phone: '', guardianName: '', guardianPhone: '12345', batch: batchA._id });
+  assert.equal(bad.status, 400);
+  const abroad = { name: 'Rina', phone: '', guardianName: '', guardianPhone: '+966501234567', batch: batchA._id };
+  assert.equal((await ok(admin('PUT', `/students/${rina._id}`, abroad))).guardianPhone, '966501234567');
+});
+
+test('exam: batch access, hidden answers, marking, answer key fix', async () => {
+  const exam = await ok(admin('POST', '/exams', examBody({ batches: [batchA._id] })));
+  const path = `/portal/exams/${exam._id}`;
+  assert.equal((await client()('POST', `${path}/start`, {})).status, 401);
+  assert.equal((await (await login(karim))('POST', `${path}/start`, {})).status, 403);
+
+  const c = await login(rina);
+  assert.equal((await ok(c('GET', path))).questions, null, 'questions stay hidden until the exam is started');
+  const started = await ok(c('POST', `${path}/start`, {}));
+  assert.ok(started.questions.every((q) => !('correct' in q)), 'the answer key must not reach the student');
+
+  const [q1, q2] = started.questions;
+  const answers = [{ question: q1._id, choice: 0 }, { question: q2._id, text: 'I went home.' }];
+  assert.equal((await c('PUT', `${path}/answers`, { answers: [{ ...answers[1], marks: 5 }] })).status, 400, 'students cannot mark themselves');
+  const done = await ok(c('POST', `${path}/submit`, { answers }));
+  assert.deepEqual([done.attempt.score, done.attempt.graded, done.questions], [0, false, null]);
+  await ok(c('POST', `${path}/submit`, { answers: [{ question: q1._id, choice: 1 }] }));
+
+  let r = await ok(admin('GET', `/exams/${exam._id}/results`));
+  assert.equal(r.attempts[0].score, 0, 'a second submit changes nothing');
+  const id = r.attempts[0]._id;
+  assert.equal((await admin('PUT', `/attempts/${id}/marks`, { marks: [{ question: q2._id, marks: 6 }] })).status, 400);
+  await ok(admin('PUT', `/attempts/${id}/marks`, { marks: [{ question: q2._id, marks: 4.5 }] }));
+
+  const saved = await ok(admin('GET', `/exams/${exam._id}`));
+  const edit = (questions) => admin('PUT', `/exams/${exam._id}`, examBody({ batches: [batchA._id], questions }));
+  assert.equal((await edit([saved.questions[0]])).status, 409, 'questions cannot be removed after someone started');
+  await ok(edit([{ ...saved.questions[0], correct: 0 }, saved.questions[1]]));
+  r = await ok(admin('GET', `/exams/${exam._id}/results`));
+  assert.deepEqual([r.attempts[0].score, r.attempts[0].graded], [6.5, true], 'fixing the key re-marks and keeps teacher marks');
+});
+
+test('open link: guests need a name and phone, once per phone', async () => {
+  const exam = await ok(admin('POST', '/exams', examBody({ openLink: true })));
+  const path = `/portal/exams/${exam._id}`;
+  const guest = client();
+  assert.equal((await guest('POST', `${path}/start`, { name: 'Guest' })).status, 403);
+  const s = await ok(guest('POST', `${path}/start`, { name: 'Guest', phone: '01812345678' }));
+  assert.equal((await client()('POST', `${path}/start`, { name: 'Guest', phone: '+8801812345678' })).status, 409);
+  assert.equal((await client()('POST', `${path}/submit`, { answers: [] })).status, 403, 'a stranger cannot submit for the guest');
+  const done = await ok(guest('POST', `${path}/submit`, { answers: [{ question: s.questions[0]._id, choice: 1 }] }));
+  assert.deepEqual([done.attempt.score, done.attempt.graded], [2, true]);
+});
+
+test('time limits: closed windows refuse, expired attempts are marked on saved answers', async () => {
+  const early = await ok(admin('POST', '/exams', examBody({ openLink: true, startsAt: iso(day), endsAt: iso(2 * day) })));
+  const late = await ok(admin('POST', '/exams', examBody({ openLink: true, startsAt: iso(-2 * day), endsAt: iso(-day) })));
+  for (const e of [early, late]) {
+    assert.equal((await client()('POST', `/portal/exams/${e._id}/start`, { name: 'G', phone: '01812345678' })).status, 403);
+  }
+
+  const exam = await ok(admin('POST', '/exams', examBody({ openLink: true })));
+  const path = `/portal/exams/${exam._id}`;
+  const guest = client();
+  const s = await ok(guest('POST', `${path}/start`, { name: 'G', phone: '01912345678' }));
+  await ok(guest('PUT', `${path}/answers`, { answers: [{ question: s.questions[0]._id, choice: 1 }] }));
+  const { default: mongoose } = await import('mongoose');
+  const db = await mongoose.createConnection(process.env.MONGO_URL).asPromise();
+  await db.collection('attempts').updateOne({ guestPhone: '8801912345678' }, { $set: { deadline: new Date(Date.now() - 60_000) } });
+  await db.close();
+  assert.equal((await guest('PUT', `${path}/answers`, { answers: [] })).status, 403);
+  const view = await ok(guest('GET', path));
+  assert.ok(view.attempt.submittedAt);
+  assert.equal(view.attempt.score, 2);
+});
+
+test('attendance is saved, reported, and protects its batch from deletion', async () => {
+  const session = await ok(admin('POST', '/sessions', { batch: batchA._id, date: '2026-12-17', time: '16:00', topic: 'Tense' }));
+  await ok(admin('PUT', `/sessions/${session._id}/attendance`, { records: [{ student: rina._id, status: 'absent' }] }));
+  const report = await ok(admin('GET', `/students/${rina._id}`));
+  assert.equal(report.attendance[0].status, 'absent');
+  assert.equal(report.exams.length, 1);
+  assert.equal((await ok((await login(rina))('GET', '/portal/me'))).attendance.length, 1);
+  assert.equal((await admin('DELETE', `/batches/${batchA._id}`)).status, 409);
+});
+
+test('a list of students is added whole or not at all, and each login works', async () => {
+  const row = (name, guardianPhone) => ({ name, guardianPhone, guardianName: '', phone: '' });
+  const add = (...students) => admin('POST', '/students/bulk', { batch: batchB._id, students });
+  const before = (await ok(admin('GET', '/students'))).length;
+  for (const [rows, says] of [
+    [[row('Asha', '01711111111'), row('Bina', '123')], /row 2 \(Bina\) guardian phone/],
+    [[row('Asha', '01711111111'), row('asha', '+8801711111111')], /row 2 .*already/],
+    [[row('karim', '01712345678')], /already/],
+  ]) {
+    const r = await add(...rows);
+    assert.equal(r.status, 400);
+    assert.match(r.body.message, says);
+  }
+  assert.equal((await ok(admin('GET', '/students'))).length, before);
+  const added = await ok(add(row('Asha', '01711111111'), row('Bina', '01811111111')));
+  assert.equal(added[1].code, added[0].code + 1);
+  for (const s of added) await login(s);
+});
+
+test('a weekly routine makes one session per chosen day and never doubles up', async () => {
+  // 2027-01-03 is a Sunday.
+  const body = { batch: batchB._id, date: '2027-01-03', until: '2027-01-16', days: [0, 2], time: '17:00', topic: '' };
+  assert.deepEqual(await ok(admin('POST', '/sessions/repeat', body)), { added: 4, skipped: 0 });
+  assert.deepEqual(await ok(admin('POST', '/sessions/repeat', { ...body, until: '2027-01-17' })), { added: 1, skipped: 4 });
+  const list = await ok(admin('GET', '/sessions?from=2027-01-01&to=2027-01-31'));
+  assert.deepEqual(list.map((s) => s.date).reverse(), ['2027-01-03', '2027-01-05', '2027-01-10', '2027-01-12', '2027-01-17']);
+  assert.equal((await admin('POST', '/sessions/repeat', { ...body, until: '2026-01-01' })).status, 400);
+});
+
+test('students who keep missing classes are listed until they attend again', async () => {
+  const s = await ok(admin('POST', '/students', { name: 'Nila', phone: '', guardianName: '', guardianPhone: '01911111111', batch: batchB._id }));
+  const mark = async (daysAgo, status) => {
+    const date = iso(-daysAgo * day).slice(0, 10);
+    const session = await ok(admin('POST', '/sessions', { batch: batchB._id, date, time: '10:00', topic: '' }));
+    await ok(admin('PUT', `/sessions/${session._id}/attendance`, { records: [{ student: s._id, status }] }));
+  };
+  const missed = async () => (await ok(admin('GET', '/students/follow-up'))).find((x) => x._id === s._id)?.missed;
+  await mark(9, 'absent');
+  await mark(8, 'present');
+  await mark(7, 'absent');
+  assert.equal(await missed(), undefined);
+  await mark(6, 'absent');
+  assert.equal(await missed(), 2);
+  const row = (await ok(admin('GET', '/students'))).find((x) => x._id === s._id);
+  assert.deepEqual([row.marked, row.attended], [4, 1]);
+  await mark(5, 'late');
+  assert.equal(await missed(), undefined);
+});
+
+test('negative marking cuts wrong answers only, and shuffled questions keep their order and marks', async () => {
+  const questions = Array.from({ length: 12 }, (_, i) => ({ ...mcq, text: `Q${i}` }));
+  const exam = await ok(admin('POST', '/exams', examBody({ openLink: true, negativeMarks: 0.33, shuffle: true, questions })));
+  const path = `/portal/exams/${exam._id}`;
+  const order = (view) => view.questions.map((q) => q.text).join();
+  const sit = async (phone, pick) => {
+    const c = client();
+    const s = await ok(c('POST', `${path}/start`, { name: 'G', phone }));
+    assert.equal(order(await ok(c('GET', path))), order(s), 'a reload keeps the order');
+    const done = await ok(c('POST', `${path}/submit`, { answers: s.questions.slice(0, pick.length).map((q, i) => ({ question: q._id, choice: pick[i] })) }));
+    return [order(s), done.attempt.score];
+  };
+  const [first, score] = await sit('01511111111', [1, 1, 0]);
+  assert.equal(score, 3.67);
+  const [second, floor] = await sit('01611111111', [0]);
+  assert.equal(floor, 0, 'a total never goes below zero');
+  assert.notEqual(first, second);
+});
+
+test('repeated wrong PINs are blocked, and a reset PIN replaces the old one', async () => {
+  const { pin } = await ok(admin('POST', `/students/${rina._id}/pin`));
+  if (pin !== rina.pin) assert.equal((await client()('POST', '/portal/login', { code: rina.code, pin: rina.pin })).status, 401);
+  await login({ code: rina.code, pin });
+  const wrong = karim.pin === '000000' ? '000001' : '000000';
+  for (let i = 0; i < 10; i++) await client()('POST', '/portal/login', { code: karim.code, pin: wrong });
+  assert.equal((await client()('POST', '/portal/login', { code: karim.code, pin: karim.pin })).status, 429);
+});
+
+test('deleting a student removes their records', async () => {
+  await ok(admin('DELETE', `/students/${rina._id}`));
+  const exams = await ok(admin('GET', '/exams'));
+  assert.equal(exams.reduce((n, e) => n + e.submitted, 0), 4, 'only the four guest attempts remain');
+});
+
+test('batches store the class separately and keep legacy names intact', async () => {
+  const details = { name: 'Evening', schedule: 'Sat at 5 PM' };
+  for (const classLevel of [0, 13, 1.5, null]) {
+    assert.equal((await admin('POST', '/batches', { ...details, classLevel })).status, 400);
+  }
+  const created = await ok(admin('POST', '/batches', { ...details, classLevel: 10 }));
+  assert.equal(created.name, details.name);
+  assert.equal(created.classLevel, 10);
+  const path = `/batches/${created._id}`;
+  await ok(admin('PUT', path, { ...details, classLevel: 11 }));
+  const list = await ok(admin('GET', '/batches'));
+  const updated = list.find((b) => b._id === created._id);
+  assert.equal(updated.classLevel, 11);
+  assert.equal(updated.name, details.name);
+  assert.equal(updated.schedule, details.schedule);
+  assert.equal(list.find((b) => b._id === batchA._id).name, 'A');
+  await ok(admin('DELETE', path));
+});

@@ -1,0 +1,11 @@
+{
+  "name": "geyandeep",
+  "private": true,
+  "workspaces": ["backend", "admin", "web"],
+  "scripts": {
+    "db": "npm run db -w backend",
+    "dev": "npm run dev -w backend & npm run dev -w admin & npm run dev -w web & wait",
+    "build": "npm run build --workspaces",
+    "test": "npm test -w backend -w admin"
+  }
+}
