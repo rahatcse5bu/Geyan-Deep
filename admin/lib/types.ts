@@ -2,7 +2,9 @@ export type Ref = { _id: string; name: string };
 export type BatchRef = Ref & { classLevel?: number };
 /** Attendance so far: how many times someone was marked, and how many of those they came. */
 type Attended = { marked: number; attended: number };
-export type Batch = BatchRef & Attended & { schedule: string; studentCount: number };
+export type WeeklySchedule = { days: number[]; startTime: string; endTime: string };
+// Batches created before the weekday picker can still have a free-text schedule.
+export type Batch = BatchRef & Attended & { schedule: WeeklySchedule | string; studentCount: number };
 export type Student = Ref & { code: number; phone: string; guardianName: string; guardianPhone: string; batch: BatchRef };
 export type StudentListed = Student & Attended;
 export type Login = Ref & { code: number; guardianPhone: string; pin: string };

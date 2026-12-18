@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { downloadCsv } from '@/lib/csv';
+import { PdfButton } from '@/lib/pdf';
 import { ascii } from '@/lib/paste';
 import { Icon } from '@/lib/icons';
 import { Notice } from '@/lib/notice';
@@ -65,7 +66,7 @@ function Students() {
         <Empty title="No students yet"><p>Each student gets an ID and PIN for the exam website.</p><div className="flex flex-wrap justify-center gap-2">{buttons}</div></Empty>
       ) : (
         <>
-          <div className="mb-1 flex flex-wrap items-center gap-x-2">
+          <div className="my-3 flex flex-wrap items-center gap-2">
             <p className="grow" role="status">{shown.length} {shown.length === 1 ? 'student' : 'students'}</p>
             <Quiet icon="message" disabled={!shown.length || (!!batch && !chosen)} onClick={() => setOpen('notice')}>{term ? `Message matching guardians (${shown.length})` : `Message ${chosen ? batchLabel(chosen) : 'all'} guardians`}</Quiet>
             <Quiet
@@ -75,8 +76,25 @@ function Students() {
                 ...shown.map((s) => [s.code, s.name, batchLabel(s.batch), s.guardianName, showPhone(s.guardianPhone), showPhone(s.phone), s.attended, s.marked]),
               ])}
             >
-              Save as file
+              Download CSV
             </Quiet>
+            <PdfButton
+              disabled={!shown.length}
+              getReport={() => ({
+                title: 'Student list',
+                subtitle: chosen ? batchLabel(chosen) : 'All batches',
+                summary: `${shown.length} of ${data!.length} students   •   Sorted by ${SORTS[sort][0]}${term ? '   •   Filtered' : ''}`,
+                landscape: true,
+                columns: [
+                  ['ID', 40], ['Student', '*'], ['Batch', 120], ['Guardian', 120],
+                  ['Guardian phone', 98], ['Student phone', 98], ['Attendance', 74],
+                ],
+                rows: shown.map((s) => [
+                  s.code, s.name, batchLabel(s.batch), s.guardianName, showPhone(s.guardianPhone), showPhone(s.phone),
+                  s.marked ? `${s.attended}/${s.marked} (${Math.round(100 * s.attended / s.marked)}%)` : 'No classes',
+                ]),
+              })}
+            />
           </div>
           {!shown.length ? (
             <Empty title="No students match"><button className="btn" onClick={() => { setSearch(''); pick(''); }}>Show all students</button></Empty>

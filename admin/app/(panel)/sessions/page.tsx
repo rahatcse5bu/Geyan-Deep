@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { api } from '@/lib/api';
-import { dayFromNow, showClock, showDay } from '@/lib/dates';
+import { DAYS, dayFromNow, showClock, showDay } from '@/lib/dates';
 import { Icon } from '@/lib/icons';
 import { toast } from '@/lib/overlays';
 import { batchLabel } from '@/lib/batch';
@@ -11,7 +11,6 @@ import type { Batch, Session } from '@/lib/types';
 import { Chip, DeleteButton, Empty, Field, Filter, FormDialog, Loading, Page, Quiet, useApi } from '@/lib/ui';
 
 type View = 'coming' | 'past' | 'dates';
-const DAYS = [[6, 'Sat'], [0, 'Sun'], [1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri']] as const;
 
 export default function Sessions() {
   const [today] = useState(() => dayFromNow(0));

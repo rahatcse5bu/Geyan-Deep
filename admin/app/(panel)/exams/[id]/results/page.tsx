@@ -9,6 +9,7 @@ import { showTime } from '@/lib/dates';
 import { Icon } from '@/lib/icons';
 import { missedExamMessage, scoreMessage } from '@/lib/messages';
 import { toast } from '@/lib/overlays';
+import { PdfButton } from '@/lib/pdf';
 import { ascii } from '@/lib/paste';
 import { showPhone } from '@/lib/student-form';
 import type { Exam, Question, Student } from '@/lib/types';
@@ -65,9 +66,30 @@ export default function ResultsPage() {
                 ...missing.map((s) => ['', s.name, s.code, showPhone(s.guardianPhone), closed ? 'Absent' : 'Not started', total]),
               ])}
             >
-              <Icon name="download" /> Save as file
+              <Icon name="download" /> Download CSV
             </button>
           )}
+          <PdfButton
+            label="All results PDF"
+            disabled={!attempts.length && !missing.length}
+            getReport={() => ({
+              title: 'Exam results',
+              subtitle: exam.title,
+              summary: [
+                final ? 'Final' : 'Provisional', `Out of ${total}`, `${submitted.length} submitted`,
+                `${graded.length} graded`, graded.length ? `Average ${average}` : '',
+              ].filter(Boolean).join('   •   '),
+              columns: [['Place', 40], ['ID', 57], ['Student', '*'], ['Status', 86], ['Score', 71]],
+              rows: [
+                ...attempts.map((a) => [
+                  final ? place(a) : '', a.student?.code ?? 'By link', nameOf(a),
+                  !a.submittedAt ? 'Writing now' : a.graded ? 'Graded' : 'To mark',
+                  a.submittedAt && a.graded ? `${a.score} / ${total}` : '',
+                ]),
+                ...missing.map((s) => ['', s.code, s.name, closed ? 'Absent' : 'Not started', '']),
+              ],
+            })}
+          />
         </>
       }
     >

@@ -1,3 +1,5 @@
+export const DAYS = [[6, 'Sat'], [0, 'Sun'], [1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri']] as const;
+
 /** An ISO time as the local "YYYY-MM-DDTHH:mm" that datetime-local inputs use. */
 export const toLocalInput = (time: string | number) => {
   const d = new Date(time);

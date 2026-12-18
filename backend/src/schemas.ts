@@ -1,11 +1,18 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 
+@Schema({ _id: false })
+export class WeeklySchedule {
+  @Prop({ type: [Number], required: true }) days: number[];
+  @Prop({ required: true }) startTime: string;
+  @Prop({ required: true }) endTime: string;
+}
+
 @Schema({ timestamps: true })
 export class Batch {
   @Prop({ type: Number, min: 1, max: 12 }) classLevel?: number;
   @Prop({ required: true }) name: string;
-  @Prop({ default: '' }) schedule: string;
+  @Prop({ type: SchemaFactory.createForClass(WeeklySchedule), required: true }) schedule: WeeklySchedule;
 }
 
 @Schema({ timestamps: true })

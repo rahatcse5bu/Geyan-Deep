@@ -35,6 +35,7 @@ const examBody = (extra) => ({
   title: 'Tense', instructions: '', batches: [], openLink: false,
   startsAt: iso(-day), endsAt: iso(day), durationMinutes: 30, negativeMarks: 0, shuffle: false, questions: [mcq, written], ...extra,
 });
+const schedule = { days: [6, 1, 3], startTime: '17:00', endTime: '18:30' };
 let batchA, batchB, rina, karim;
 
 before(async () => {
@@ -48,8 +49,8 @@ before(async () => {
   base = `http://127.0.0.1:${app.getHttpServer().address().port}/api`;
 
   await ok(admin('POST', '/admin/login', { email: 'Admin@test.local', password: 'test-password' }));
-  batchA = await ok(admin('POST', '/batches', { name: 'A', schedule: '' }));
-  batchB = await ok(admin('POST', '/batches', { name: 'B', schedule: '' }));
+  batchA = await ok(admin('POST', '/batches', { name: 'A', schedule }));
+  batchB = await ok(admin('POST', '/batches', { name: 'B', schedule }));
   const s = { phone: '', guardianName: '', guardianPhone: '০১৭১২-৩৪৫৬৭৮' };
   rina = await ok(admin('POST', '/students', { ...s, name: 'Rina', batch: batchA._id }));
   karim = await ok(admin('POST', '/students', { ...s, name: 'Karim', batch: batchB._id }));
@@ -242,7 +243,7 @@ test('deleting a student removes their records', async () => {
 });
 
 test('batches store the class separately and keep legacy names intact', async () => {
-  const details = { name: 'Evening', schedule: 'Sat at 5 PM' };
+  const details = { name: 'Evening', schedule };
   for (const classLevel of [0, 13, 1.5, null]) {
     assert.equal((await admin('POST', '/batches', { ...details, classLevel })).status, 400);
   }
@@ -255,7 +256,37 @@ test('batches store the class separately and keep legacy names intact', async ()
   const updated = list.find((b) => b._id === created._id);
   assert.equal(updated.classLevel, 11);
   assert.equal(updated.name, details.name);
-  assert.equal(updated.schedule, details.schedule);
+  assert.deepEqual(updated.schedule, details.schedule);
   assert.equal(list.find((b) => b._id === batchA._id).name, 'A');
   await ok(admin('DELETE', path));
+});
+
+test('a weekly batch schedule needs distinct weekdays and a valid same-day time range', async () => {
+  const path = `/batches/${batchB._id}`;
+  for (const invalid of [
+    undefined, '', 'Sat at 5 PM', null, [], {}, { ...schedule, days: [] }, { ...schedule, days: [1, 1] },
+    { ...schedule, days: [7] }, { ...schedule, days: [1.5] }, { ...schedule, startTime: '17:60' },
+    { ...schedule, endTime: '24:00' }, { ...schedule, endTime: '17:00' }, { ...schedule, endTime: '16:00' },
+  ]) {
+    const body = { name: 'B', schedule: invalid };
+    assert.equal((await admin('POST', '/batches', body)).status, 400);
+    assert.equal((await admin('PUT', path, body)).status, 400);
+  }
+  const batches = await ok(admin('GET', '/batches'));
+  assert.deepEqual(batches.find((b) => b._id === batchB._id).schedule, schedule);
+});
+
+test('an old schedule remains readable until replaced by explicit days and times', async () => {
+  const { default: mongoose } = await import('mongoose');
+  const db = await mongoose.createConnection(process.env.MONGO_URL).asPromise();
+  const old = 'Sat at 5 PM';
+  try {
+    await db.collection('batches').updateOne({ _id: new mongoose.Types.ObjectId(batchA._id) }, { $set: { schedule: old } });
+  } finally {
+    await db.close();
+  }
+  const read = async () => (await ok(admin('GET', '/batches'))).find((b) => b._id === batchA._id);
+  assert.equal((await read()).schedule, old);
+  await ok(admin('PUT', `/batches/${batchA._id}`, { name: 'A', classLevel: 9, schedule }));
+  assert.deepEqual((await read()).schedule, schedule);
 });

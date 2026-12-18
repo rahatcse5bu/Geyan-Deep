@@ -1,17 +1,34 @@
-import { Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Post, Put } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Post, Put } from '@nestjs/common';
 import { InjectModel, ParseObjectIdPipe } from '@nestjs/mongoose';
-import { Transform } from 'class-transformer';
-import { IsInt, IsNotEmpty, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsInt, IsNotEmpty, IsObject, IsString, Matches,
+  Max, MaxLength, Min, ValidateIf, ValidateNested,
+} from 'class-validator';
 import { Model, Types } from 'mongoose';
 import { Batch, Exam, Session, Student } from './schemas.js';
 
+const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+class ScheduleDto {
+  // Same weekday numbers as recurring sessions (Sunday = 0).
+  @IsArray() @ArrayMinSize(1, { message: 'Select at least one class day' }) @ArrayMaxSize(7) @ArrayUnique()
+  @IsInt({ each: true }) @Min(0, { each: true }) @Max(6, { each: true }) days: number[];
+  @Matches(CLOCK, { message: 'Enter a valid start time' }) startTime: string;
+  @Matches(CLOCK, { message: 'Enter a valid end time' }) endTime: string;
+}
+
 class BatchDto {
-  // Older batches and clients only have a name and schedule.
   @ValidateIf((_, value) => value !== undefined)
   @IsInt() @Min(1) @Max(12) classLevel?: number;
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString() @IsNotEmpty({ message: 'Enter a batch name' }) @MaxLength(100) name: string;
-  @IsString() @MaxLength(200) schedule: string;
+  @IsObject({ message: 'Choose class days and a time range' })
+  @ValidateNested() @Type(() => ScheduleDto) schedule: ScheduleDto;
+}
+
+function checkTimes({ startTime, endTime }: ScheduleDto) {
+  if (endTime <= startTime) throw new BadRequestException('End time must be later than start time');
 }
 
 @Controller('batches')
@@ -45,12 +62,14 @@ export class BatchesController {
 
   @Post()
   create(@Body() dto: BatchDto) {
+    checkTimes(dto.schedule);
     return this.batches.create(dto);
   }
 
   @Put(':id')
   async update(@Param('id', ParseObjectIdPipe) id: Types.ObjectId, @Body() dto: BatchDto) {
-    const batch = await this.batches.findByIdAndUpdate(id, dto, { returnDocument: 'after' });
+    checkTimes(dto.schedule);
+    const batch = await this.batches.findByIdAndUpdate(id, { $set: dto }, { returnDocument: 'after' });
     if (!batch) throw new NotFoundException('Batch not found');
     return batch;
   }
