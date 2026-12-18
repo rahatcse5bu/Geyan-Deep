@@ -3,6 +3,7 @@ import { APP_GUARD, NestFactory } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { MongooseModule } from '@nestjs/mongoose';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { AdminAuthController, AdminGuard, Auth } from './auth.js';
 import { BatchesController } from './batches.js';
 import { env } from './env.js';
@@ -34,12 +35,29 @@ import { StudentsController } from './students.js';
 })
 class AppModule {}
 
-export async function createApp() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+async function createApp() {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { abortOnError: false });
   app.setGlobalPrefix('api');
   // Long written exams go past the 100 kB default.
   app.useBodyParser('json', { limit: '2mb' });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+  await app.init();
   app.enableShutdownHooks();
   return app;
+}
+
+// Concurrent requests on a cold instance share one Nest app and MongoDB pool.
+let ready: Promise<NestExpressApplication> | undefined;
+export function getApp() {
+  return ready ??= createApp().catch((error) => {
+    ready = undefined;
+    throw error;
+  });
+}
+
+// Vercel owns the listening socket. Only the standalone main.ts opens a port.
+export default async function handler(req: IncomingMessage, res: ServerResponse) {
+  const app = await getApp();
+  const handle: RequestListener = app.getHttpAdapter().getInstance();
+  handle(req, res);
 }

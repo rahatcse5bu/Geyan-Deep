@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { after, before, test } from 'node:test';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongo, app, base;
+let mongo, app, server, base;
 const day = 86_400_000;
 const iso = (ms) => new Date(Date.now() + ms).toISOString();
 
@@ -43,10 +45,13 @@ before(async () => {
   Object.assign(process.env, {
     MONGO_URL: mongo.getUri('test'), JWT_SECRET: 'x'.repeat(32), ADMIN_EMAIL: 'admin@test.local', ADMIN_PASSWORD: 'test-password',
   });
-  const { createApp } = await import('../dist/app.js');
-  app = await createApp();
-  await app.listen(0, '127.0.0.1');
-  base = `http://127.0.0.1:${app.getHttpServer().address().port}/api`;
+  // Exercise the same default HTTP handler that Vercel loads.
+  const { default: handler, getApp } = await import('../dist/app.js');
+  assert.equal(typeof handler, 'function');
+  app = await getApp();
+  server = createServer(handler).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  base = `http://127.0.0.1:${server.address().port}/api`;
 
   await ok(admin('POST', '/admin/login', { email: 'Admin@test.local', password: 'test-password' }));
   batchA = await ok(admin('POST', '/batches', { name: 'A', schedule }));
@@ -56,6 +61,7 @@ before(async () => {
   karim = await ok(admin('POST', '/students', { ...s, name: 'Karim', batch: batchB._id }));
 });
 after(async () => {
+  if (server) await new Promise((resolve) => server.close(resolve));
   await app?.close();
   await mongo?.stop();
 });
@@ -65,6 +71,10 @@ const login = async (s) => {
   await ok(c('POST', '/portal/login', { code: String(s.code), pin: s.pin }));
   return c;
 };
+
+test('the API handler recognizes the admin login cookie', async () => {
+  assert.deepEqual(await ok(admin('GET', '/admin/me')), { email: 'admin@test.local' });
+});
 
 test('admin routes refuse visitors and students', async () => {
   const student = await login(rina);
