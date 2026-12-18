@@ -86,7 +86,7 @@ function Students() {
                 summary: `${shown.length} of ${data!.length} students   •   Sorted by ${SORTS[sort][0]}${term ? '   •   Filtered' : ''}`,
                 landscape: true,
                 columns: [
-                  ['ID', 40], ['Student', '*'], ['Batch', 120], ['Guardian', 120],
+                  ['ID', 40], ['Student', 143], ['Batch', 120], ['Guardian', 120],
                   ['Guardian phone', 98], ['Student phone', 98], ['Attendance', 74],
                 ],
                 rows: shown.map((s) => [

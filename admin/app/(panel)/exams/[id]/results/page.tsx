@@ -79,7 +79,7 @@ export default function ResultsPage() {
                 final ? 'Final' : 'Provisional', `Out of ${total}`, `${submitted.length} submitted`,
                 `${graded.length} graded`, graded.length ? `Average ${average}` : '',
               ].filter(Boolean).join('   •   '),
-              columns: [['Place', 40], ['ID', 57], ['Student', '*'], ['Status', 86], ['Score', 71]],
+              columns: [['Place', 40], ['ID', 57], ['Student', 217], ['Status', 86], ['Score', 71]],
               rows: [
                 ...attempts.map((a) => [
                   final ? place(a) : '', a.student?.code ?? 'By link', nameOf(a),

@@ -9,7 +9,8 @@ type Report = {
   subtitle: string;
   summary: string;
   landscape?: boolean;
-  columns: [label: string, width: number | '*'][];
+  // Fixed widths keep unbroken names from widening the table past the page edge.
+  columns: [label: string, width: number][];
   rows: (string | number)[][];
 };
 
