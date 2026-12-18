@@ -74,8 +74,9 @@ export default function Exams() {
       {sharing && (
         <Dialog title={`Share “${sharing.title}”`} onClose={() => setSharing(null)}>
           {!sharing.openLink && !sharing.batches.length && <p className="error mb-4">Nobody can take this exam yet. Edit it and choose who it is for.</p>}
+          {!!sharing.batches.length && <p className="mb-3 font-semibold">Assigned to {sharing.batches.map(batchLabel).join(', ')}</p>}
           <p className="rounded-md bg-mist p-3 break-all">{examLink(sharing._id)}</p>
-          <p className="mt-3">{sharing.openLink ? 'Anyone who opens this link can take the exam with a name and phone number.' : 'Students log in with their ID and PIN. Their batch must be chosen in the exam.'}</p>
+          <p className="mt-3">{sharing.openLink ? 'Anyone who opens this link can take the exam with a name and phone number.' : 'Only students in the assigned batches can start the exam. They log in with their ID and PIN.'}</p>
           <div className="mt-5 flex flex-wrap gap-2">
             <button className="btn grow" onClick={() => copy(examLink(sharing._id), 'Link copied')}><Icon name="copy" /> Copy link</button>
             <a className="btn btn-leaf grow" target="whatsapp" href={`https://wa.me/?text=${encodeURIComponent(examShareMessage(sharing))}`}><Icon name="message" /> Send to a WhatsApp group</a>

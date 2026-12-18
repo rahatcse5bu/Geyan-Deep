@@ -8,6 +8,7 @@ import { Icon } from '@/lib/icons';
 import { ask, Dialog, toast, useUnsaved } from '@/lib/overlays';
 import { parseQuestions } from '@/lib/paste';
 import { batchLabel } from '@/lib/batch';
+import { BatchDialog } from '@/lib/batch-form';
 import type { Batch, Exam, Question } from '@/lib/types';
 import { Field, Loading, Page, Quiet, useApi } from '@/lib/ui';
 
@@ -19,6 +20,7 @@ const blank = (type: Question['type']): Row => ({
   key: crypto.randomUUID(), type, text: '', options: type === 'mcq' ? ['', '', '', ''] : [], correct: null, marks: type === 'mcq' ? 1 : 5,
 });
 const isEmpty = (q: Row) => !q.text.trim() && q.options.every((o) => !o.trim());
+const studentCount = (n: number) => `${n} ${n === 1 ? 'student' : 'students'}`;
 
 export default function ExamPage() {
   const { id } = useParams<{ id: string }>();
@@ -31,14 +33,16 @@ const freshTimes = () => {
 };
 
 function NewExam() {
-  const from = useSearchParams().get('from');
+  const params = useSearchParams();
+  const from = params.get('from');
+  const batch = params.get('batch');
   // Local time and new row IDs belong to this browser, including when opening a deep link.
   const [exam, setExam] = useState<Draft | null>(null);
   useEffect(() => {
-    setExam({ title: '', instructions: '', batches: [], openLink: false, started: false, durationMinutes: 30, questions: [], ...freshTimes() });
-  }, []);
+    setExam({ title: '', instructions: '', batches: batch ? [batch] : [], openLink: false, started: false, durationMinutes: 30, questions: [], ...freshTimes() });
+  }, [batch]);
   if (from) return <CopyExam key={from} id={from} />;
-  return exam ? <Editor exam={exam} /> : <Page title="Create exam"><Loading error="" /></Page>;
+  return exam ? <Editor key={exam.batches[0]} exam={exam} /> : <Page title="Create exam"><Loading error="" /></Page>;
 }
 
 function CopyExam({ id }: { id: string }) {
@@ -63,6 +67,16 @@ function ExistingExam({ id }: { id: string }) {
 function Editor({ exam }: { exam: Draft }) {
   const router = useRouter();
   const batches = useApi<Batch[]>('/batches');
+  const [assigned, setAssigned] = useState(exam.batches);
+  const [addingBatch, setAddingBatch] = useState(false);
+  const [openLink, setOpenLink] = useState(exam.openLink);
+  const available = batches.data?.filter((b) => !assigned.includes(b._id));
+  const selected = assigned.map((id) => ({ id, batch: batches.data?.find((b) => b._id === id) }));
+  const invalidBatch = selected.some(({ batch }) => !batch);
+  const batchPrompt = !batches.data ? (batches.error ? 'Batches unavailable' : 'Loading batches…')
+    : !batches.data.length ? 'No batches yet'
+    : !available?.length ? 'All batches selected'
+    : assigned.length ? 'Choose another batch' : 'Choose a class and batch';
   const [questions, setQuestions] = useState<Row[]>(() =>
     exam.questions.length ? exam.questions.map((q) => ({ ...q, key: q._id ?? crypto.randomUUID() })) : [blank('mcq')]);
   const [error, setError] = useState('');
@@ -73,6 +87,11 @@ function Editor({ exam }: { exam: Draft }) {
   const [changed, setChanged] = useState(false);
   useUnsaved(changed);
   const total = questions.reduce((sum, q) => sum + (q.marks || 0), 0);
+
+  function assign(id: string) {
+    setAssigned((ids) => ids.includes(id) ? ids : [...ids, id]);
+    setChanged(true);
+  }
 
   const update = (change: (all: Row[]) => Row[]) => {
     setQuestions(change);
@@ -87,12 +106,13 @@ function Editor({ exam }: { exam: Draft }) {
 
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy || !batches.data || invalidBatch) return;
     const form = new FormData(e.currentTarget);
     const body = {
       title: form.get('title'),
       instructions: form.get('instructions'),
-      batches: form.getAll('batches'),
-      openLink: form.has('openLink'),
+      batches: assigned,
+      openLink,
       startsAt: new Date(opens).toISOString(),
       endsAt: new Date(closes).toISOString(),
       durationMinutes: Number(form.get('durationMinutes')),
@@ -105,7 +125,8 @@ function Editor({ exam }: { exam: Draft }) {
     try {
       await (exam._id ? api(`/exams/${exam._id}`, 'PUT', body) : api('/exams', 'POST', body));
       setChanged(false);
-      toast(exam._id ? 'Changes saved' : 'Exam created. Press Share to send its link');
+      toast(exam._id ? 'Changes saved' : openLink ? 'Exam created. Press Share to send its link' :
+        assigned.length ? 'Exam assigned to the selected batches' : 'Exam saved privately');
       router.push('/exams');
     } catch (err) {
       setError((err as Error).message);
@@ -140,24 +161,53 @@ function Editor({ exam }: { exam: Draft }) {
           </label>
           {/* A disabled box is left out of the form, so its value is sent this way. */}
           {exam.started && exam.shuffle && <input type="hidden" name="shuffle" value="on" />}
-          <fieldset>
-            <legend className="mb-1 font-bold">Who can take this exam?</legend>
-            <p className="mb-2 text-sm text-muted">Choose batches or enable the public link. Leave both empty to keep the exam private.</p>
-            {!batches.data && <Loading error={batches.error} />}
-            <div className="flex flex-wrap gap-x-6 gap-y-1">
-              {batches.data?.map((b) => (
-                <label key={b._id} className="btn has-checked:border-navy has-checked:bg-mist">
-                  <input type="checkbox" name="batches" value={b._id} defaultChecked={exam.batches.includes(b._id)} className="size-5 accent-navy" />
-                  {batchLabel(b)}
-                </label>
-              ))}
-            </div>
-            <label className="flex min-h-11 items-center gap-2">
-              <input type="checkbox" name="openLink" defaultChecked={exam.openLink} className="size-5 accent-navy" />
-              Anyone with the link, by giving a name and phone number
-            </label>
-          </fieldset>
         </div>
+
+        <section className="card mt-5 p-4 sm:p-6" aria-labelledby="assign-heading">
+          <h2 id="assign-heading" className="flex items-center gap-2 text-xl font-bold"><Icon name="batches" /> Assign batches</h2>
+          <p className="mt-1 text-sm text-muted">Students in the selected batches will see this exam when they log in.</p>
+          {batches.error && <div className="mt-3 flex flex-wrap items-center gap-2">
+            <p role="alert" className="text-lamp">Could not refresh the batch list.</p>
+            <Quiet icon="repeat" onClick={batches.reload}>Try again</Quiet>
+          </div>}
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+            <select className="field min-w-0 flex-1" aria-label="Assign batch" value=""
+              disabled={!available?.length} onChange={(e) => assign(e.target.value)}>
+              <option value="" disabled>{batchPrompt}</option>
+              {available?.map((b) => (
+                <option value={b._id} key={b._id}>{batchLabel(b)} · {studentCount(b.studentCount)}</option>
+              ))}
+            </select>
+            <button className="btn" type="button" onClick={() => setAddingBatch(true)} disabled={!batches.data}><Icon name="plus" /> Add batch</button>
+          </div>
+          {batches.data && !!assigned.length && (
+            <ul className="mt-3 grid gap-2 sm:grid-cols-2" aria-label="Assigned batches">
+              {selected.map(({ id, batch: b }) => (
+                <li key={id} className="flex min-w-0 items-center justify-between gap-2 rounded-xl bg-mist pl-3 pr-1 py-1">
+                  {b ? <div className="min-w-0">
+                    <p className="font-semibold text-navy wrap-anywhere">{batchLabel(b)}</p>
+                    <p className="text-sm text-muted">{studentCount(b.studentCount)}</p>
+                  </div> : <p className="text-lamp">Batch unavailable. Remove it to continue.</p>}
+                  <button type="button" className="btn-quiet size-11 shrink-0" aria-label={`Remove ${b ? batchLabel(b) : 'unavailable batch'}`}
+                    onClick={() => { setAssigned(assigned.filter((other) => other !== id)); setChanged(true); }}>
+                    <Icon name="close" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-4 border-t border-line pt-3">
+            <label className="flex min-h-11 items-center gap-2 font-semibold">
+              <input type="checkbox" name="openLink" checked={openLink} onChange={(e) => setOpenLink(e.target.checked)} className="size-5 accent-navy" />
+              Allow public access by link
+            </label>
+            <p role="status" className={`text-sm ${openLink ? 'text-amber' : 'text-muted'}`}>
+              {openLink ? 'Anyone with the link can take this exam, including people outside the selected batches.' :
+                assigned.length ? 'Only students in the selected batches can start this exam with their ID and PIN.' :
+                'This exam will stay private until you assign a batch or allow public access.'}
+            </p>
+          </div>
+        </section>
 
         <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xl font-bold">Questions</h2>
@@ -257,9 +307,13 @@ function Editor({ exam }: { exam: Draft }) {
         {error && <p role="alert" className="error mt-5">{error}</p>}
         <div className="savebar">
           <p className="grow font-medium" aria-live="polite">{questions.length} {questions.length === 1 ? 'question' : 'questions'}, {total} {total === 1 ? 'mark' : 'marks'}</p>
-          <button className="btn btn-main" disabled={busy || !batches.data || !!(opens && closes && opens >= closes)}>{busy ? 'Saving…' : exam._id ? 'Save changes' : 'Create exam'}</button>
+          <button className="btn btn-main" disabled={busy || !batches.data || invalidBatch || !!(opens && closes && opens >= closes)}>{busy ? 'Saving…' : exam._id ? 'Save changes' : 'Create exam'}</button>
         </div>
       </form>
+      {addingBatch && <BatchDialog onClose={() => setAddingBatch(false)} onSaved={async (batch) => {
+        assign(batch._id);
+        await batches.reload();
+      }} />}
       {pasting && (
         <PasteQuestions
           onClose={() => setPasting(false)}

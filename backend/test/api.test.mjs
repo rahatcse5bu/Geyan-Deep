@@ -93,6 +93,26 @@ test('phones are stored ready for WhatsApp and bad ones are refused', async () =
   assert.equal((await ok(admin('PUT', `/students/${rina._id}`, abroad))).guardianPhone, '966501234567');
 });
 
+test('exam assignments follow batch changes and reject missing or duplicate batches', async () => {
+  const missing = '000000000000000000000001';
+  const body = (...batches) => examBody({ batches });
+  assert.equal((await admin('POST', '/exams', body(missing))).status, 400);
+  assert.equal((await admin('POST', '/exams', body(batchA._id, batchA._id))).status, 400);
+  const exam = await ok(admin('POST', '/exams', body(batchA._id, batchB._id)));
+  const path = `/exams/${exam._id}`;
+  const a = await login(rina);
+  const b = await login(karim);
+  const visible = async (student) => (await ok(student('GET', '/portal/me'))).exams.some((e) => e._id === exam._id);
+  assert.ok(await visible(a) && await visible(b));
+  await ok(admin('PUT', path, body(batchB._id)));
+  assert.equal((await admin('PUT', path, body(missing))).status, 400);
+  assert.deepEqual((await ok(admin('GET', path))).batches, [batchB._id]);
+  assert.equal(await visible(a), false);
+  assert.equal(await visible(b), true);
+  assert.equal((await a('POST', `/portal${path}/start`, {})).status, 403);
+  await ok(admin('DELETE', path));
+});
+
 test('exam: batch access, hidden answers, marking, answer key fix', async () => {
   const exam = await ok(admin('POST', '/exams', examBody({ batches: [batchA._id] })));
   const path = `/portal/exams/${exam._id}`;

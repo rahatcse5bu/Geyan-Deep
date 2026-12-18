@@ -10,7 +10,7 @@ import {
 import { Model, Types } from 'mongoose';
 import { ExamsService } from './exams.service.js';
 import { grade, totalMarks } from './grading.js';
-import { Attempt, Exam, Question, Student } from './schemas.js';
+import { Attempt, Batch, Exam, Question, Student } from './schemas.js';
 
 class QuestionDto {
   @IsOptional() @IsMongoId() _id?: string;
@@ -55,6 +55,7 @@ export class ExamsController {
     @InjectModel(Exam.name) private readonly exams: Model<Exam>,
     @InjectModel(Attempt.name) private readonly attempts: Model<Attempt>,
     @InjectModel(Student.name) private readonly students: Model<Student>,
+    @InjectModel(Batch.name) private readonly batches: Model<Batch>,
     private readonly service: ExamsService,
   ) {}
 
@@ -85,14 +86,14 @@ export class ExamsController {
   }
 
   @Post('exams')
-  create(@Body() dto: ExamDto) {
-    return this.exams.create(this.clean(dto));
+  async create(@Body() dto: ExamDto) {
+    return this.exams.create(await this.clean(dto));
   }
 
   @Put('exams/:id')
   async update(@Param('id', ParseObjectIdPipe) id: Types.ObjectId, @Body() dto: ExamDto) {
     const current = await this.find(id);
-    const next = this.clean(dto);
+    const next = await this.clean(dto);
     const attempts = await this.attempts.find({ exam: id }).lean();
     if (attempts.length && shape(current.questions) !== shape(next.questions)) {
       throw new ConflictException(
@@ -155,7 +156,7 @@ export class ExamsController {
     return exam;
   }
 
-  private clean(dto: ExamDto) {
+  private async clean(dto: ExamDto) {
     if (dto.endsAt <= dto.startsAt) throw new BadRequestException('The exam must close after it opens');
     const questions = dto.questions.map((q, i): Question => {
       const _id = new Types.ObjectId(q._id);
@@ -166,6 +167,10 @@ export class ExamsController {
       }
       return { ...q, _id, correct: q.correct };
     });
-    return { ...dto, batches: dto.batches.map((b) => new Types.ObjectId(b)), questions };
+    const batches = dto.batches.map((b) => new Types.ObjectId(b));
+    if (batches.length && await this.batches.countDocuments({ _id: { $in: batches } }) !== batches.length) {
+      throw new BadRequestException('Choose existing batches and select each batch only once.');
+    }
+    return { ...dto, batches, questions };
   }
 }
