@@ -24,9 +24,9 @@ The admin email and password are `ADMIN_EMAIL` and `ADMIN_PASSWORD` in that file
 1. Create a MongoDB database (Atlas, for example) with backups turned on.
 2. Run `backend` (`npm run build`, then `npm start`) with `MONGO_URL`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `NODE_ENV=production`. Use a new secret and password. Run one copy of it: login limits are counted in memory.
 3. Build `admin` and `web` with `BACKEND_URL` set to the backend's address.
-4. Build `admin` with `NEXT_PUBLIC_WEB_URL` set to the student site's address. Exam links and WhatsApp messages use it.
 
-Steps 3 and 4 are read when building, so rebuild after changing them. Both sites need HTTPS, or logins will not stick.
+Rebuild both sites after changing `BACKEND_URL`. Both sites need HTTPS, or logins will not stick.
+WhatsApp messages and shared exam links use `https://gyandeep.online`, set in `admin/lib/messages.ts`.
 
 ## Private student PDFs
 

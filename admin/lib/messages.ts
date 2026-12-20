@@ -1,6 +1,7 @@
 import type { Status } from './types';
 
-export const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL ?? 'http://localhost:3100';
+// Shared links always go to the public student site, even from a preview build.
+export const WEB_URL = 'https://gyandeep.online';
 export const examLink = (id: string) => `${WEB_URL}/exam/${id}`;
 
 type Person = { name: string; code: number };
@@ -15,8 +16,11 @@ const moment = (iso: string) => {
   const time = `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}`.replace(/\d/g, (c) => bn(Number(c)));
   return `${d.toLocaleDateString('bn-BD', { day: 'numeric', month: 'long' })} ${part} ${time}`;
 };
-const letter = (...lines: string[]) =>
-  ['সম্মানিত অভিভাবক,', ...lines.filter(Boolean), '', 'জ্ঞানদীপ ইংরেজি কোচিং সেন্টার', '01650077319'].join('\n');
+const letter = (...lines: string[]) => {
+  const footer = ['জ্ঞানদীপ ইংরেজি কোচিং সেন্টার', '01650077319'];
+  if (!lines.some(line => line.includes(WEB_URL) || line.includes('https://www.gyandeep.online'))) footer.push(WEB_URL);
+  return ['সম্মানিত অভিভাবক,', ...lines.filter(Boolean), '', ...footer].join('\n');
+};
 const who = (p: Person) => `${p.name} (আইডি ${bn(p.code)})`;
 
 const ATTENDED: Record<Status, string> = {

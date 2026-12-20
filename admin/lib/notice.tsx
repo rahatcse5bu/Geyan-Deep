@@ -35,7 +35,7 @@ export function Notice({ batch, matches, onClose }: { matches?: string[]; batch?
           <div className="mb-3 flex flex-wrap gap-2">
             {READY.map(([label, words]) => <button key={label} type="button" className="btn" onClick={() => setText(words)}>{label}</button>)}
           </div>
-          <Field label="Message" hint="The greeting and the coaching center's name and phone are added for you">
+          <Field label="Message" hint="We add the greeting, coaching center name, phone number and website for you.">
             <textarea lang="bn" className="field" rows={4} maxLength={1000} required value={text} onChange={(e) => setText(e.target.value)} />
           </Field>
           <div className="mt-5 flex justify-end gap-2">
