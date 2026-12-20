@@ -22,3 +22,17 @@
   .question { @apply scroll-mt-36 rounded-2xl border border-line bg-white p-4 shadow-card sm:p-6; }
 }
 .question :is(input, textarea, button) { scroll-margin-top: 9rem; }
+
+/* Keep the question navigator scrollable even with a short landscape viewport. */
+.exam-timer { max-height: 90dvh; overflow-y: auto; }
+@media (height <= 500px) {
+  .exam-timer { padding-block: .25rem .5rem; }
+  .exam-timer .wick { margin-top: .375rem; }
+  .question, .question :is(input, textarea, button) { scroll-margin-top: 6rem; }
+}
+@media (width < 40rem) and (height < 44rem) {
+  .welcome main { row-gap: .75rem; }
+  .welcome main img { display: none; }
+  .welcome h1 { margin-top: 0; }
+  .signin form > div { margin-bottom: .75rem; }
+}

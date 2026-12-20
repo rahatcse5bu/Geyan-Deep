@@ -6,6 +6,7 @@ import { api } from '@/lib/api';
 import { toLocalInput } from '@/lib/dates';
 import { Icon } from '@/lib/icons';
 import { ask, Dialog, toast, useUnsaved } from '@/lib/overlays';
+import { blank, isEmpty, kinds, labels, QuestionFields, sampleLayout, type Row } from '@/lib/question-fields';
 import { parseQuestions } from '@/lib/paste';
 import { batchLabel } from '@/lib/batch';
 import { BatchDialog } from '@/lib/batch-form';
@@ -13,13 +14,6 @@ import type { Batch, Exam, Question } from '@/lib/types';
 import { Field, Loading, Page, Quiet, useApi } from '@/lib/ui';
 
 type Draft = Omit<Exam, '_id'> & { _id?: string };
-// Local-only key, so React keeps each question's inputs together when one is moved or removed.
-type Row = Question & { key: string };
-
-const blank = (type: Question['type']): Row => ({
-  key: crypto.randomUUID(), type, text: '', options: type === 'mcq' ? ['', '', '', ''] : [], correct: null, marks: type === 'mcq' ? 1 : 5,
-});
-const isEmpty = (q: Row) => !q.text.trim() && q.options.every((o) => !o.trim());
 const studentCount = (n: number) => `${n} ${n === 1 ? 'student' : 'students'}`;
 
 export default function ExamPage() {
@@ -86,7 +80,16 @@ function Editor({ exam }: { exam: Draft }) {
   const [closes, setCloses] = useState(toLocalInput(exam.endsAt));
   const [changed, setChanged] = useState(false);
   useUnsaved(changed);
-  const total = questions.reduce((sum, q) => sum + (q.marks || 0), 0);
+  const [limits, setLimits] = useState({ short: exam.shortLimit ?? 0, written: exam.writtenLimit ?? 0 });
+  const sections = (['short', 'written'] as const).map((type) => {
+    const rows = questions.filter((q) => q.type === type);
+    const limit = limits[type] && limits[type] < rows.length ? limits[type] : 0;
+    return { type, rows, limit, unequal: !!limit && rows.some((q) => q.marks !== rows[0].marks) };
+  });
+  const total = questions.reduce((sum, q) => sum + (q.marks || 0), 0) -
+    sections.reduce((sum, { rows, limit }) => sum + (limit ? (rows.length - limit) * (rows[0].marks || 0) : 0), 0);
+  const unequal = sections.some((s) => s.unequal);
+  const untouched = questions.length === 1 && isEmpty(questions[0]) && questions[0].type === 'mcq' && questions[0].correct == null;
 
   function assign(id: string) {
     setAssigned((ids) => ids.includes(id) ? ids : [...ids, id]);
@@ -106,7 +109,7 @@ function Editor({ exam }: { exam: Draft }) {
 
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || !batches.data || invalidBatch) return;
+    if (busy || !batches.data || invalidBatch || unequal) return;
     const form = new FormData(e.currentTarget);
     const body = {
       title: form.get('title'),
@@ -118,7 +121,9 @@ function Editor({ exam }: { exam: Draft }) {
       durationMinutes: Number(form.get('durationMinutes')),
       negativeMarks: Number(form.get('negativeMarks')),
       shuffle: form.has('shuffle'),
-      questions: questions.map(({ _id, type, text, options, correct, marks }) => ({ _id, type, text, options, correct, marks })),
+      shortLimit: sections[0].limit,
+      writtenLimit: sections[1].limit,
+      questions: questions.map(({ key, ...q }) => q),
     };
     setBusy(true);
     setError('');
@@ -211,8 +216,9 @@ function Editor({ exam }: { exam: Draft }) {
 
         <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xl font-bold">Questions</h2>
+          {!exam.started && <button type="button" className="btn px-2.5 sm:order-last sm:px-4" onClick={() => setPasting(true)}><Icon name="paste" /> Paste questions</button>}
           {questions.length > 1 && (
-            <select aria-label="Jump to question" className="field max-w-56" value="" onChange={(e) => {
+            <select aria-label="Jump to question" className="field sm:max-w-56" value="" onChange={(e) => {
               const target = document.getElementById(e.target.value);
               target?.scrollIntoView({ block: 'start' });
               target?.querySelector('textarea')?.focus({ preventScroll: true });
@@ -221,28 +227,66 @@ function Editor({ exam }: { exam: Draft }) {
               {questions.map((q, i) => <option key={q.key} value={q.key}>{i + 1}. {q.text.slice(0, 45) || 'Untitled'}</option>)}
             </select>
           )}
-          {!exam.started && <button type="button" className="btn" onClick={() => setPasting(true)}><Icon name="paste" /> Paste questions</button>}
         </div>
+        {untouched && !exam.started && (
+          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-navy/20 bg-mist p-4">
+            <div className="grow basis-64">
+              <h3 className="font-bold">Six-section paper · 90 marks</h3>
+              <p className="text-sm">10 MCQs, 5 blanks, 5 true or false, 4 matches, any 10 of 12 short answers and 4 of 6 descriptive answers.</p>
+            </div>
+            <button type="button" className="btn" onClick={() => {
+              update(sampleLayout);
+              setLimits({ short: 10, written: 4 });
+            }}>Use blank template</button>
+          </div>
+        )}
+        {sections.some((s) => s.rows.length > 1) && (
+          <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2">
+            {sections.map(({ type, rows, limit, unequal }) => rows.length > 1 && (
+              <Field key={type} label={labels[type] + 's'} hint={limit && !unequal ? `${limit} × ${rows[0].marks} = ${limit * rows[0].marks} marks` : undefined}>
+                <select className="field" disabled={exam.started} value={limit} onChange={(e) => setLimits({ ...limits, [type]: Number(e.target.value) })}>
+                  <option value={0}>Answer all {rows.length}</option>
+                  {rows.slice(1).map((q, n) => <option key={q.key} value={n + 1}>Answer any {n + 1} of {rows.length}</option>)}
+                </select>
+                {unequal && <span role="alert" className="text-lamp">Give all questions in this section the same marks.</span>}
+              </Field>
+            ))}
+          </div>
+        )}
         <ol className="space-y-4">
           {questions.map((q, i) => (
             <li key={q.key} id={q.key} className="card p-4 sm:p-6">
               <fieldset>
-                <legend className="float-left mb-3 font-bold">Question {i + 1} · {q.type === 'mcq' ? 'multiple choice' : 'written answer'}</legend>
+                <legend className={`float-left mb-3 font-bold ${!exam.started ? 'max-w-[calc(100%-5rem)]' : ''}`}>Question {i + 1} · {labels[q.type]}</legend>
                 {!exam.started && (
                   <div className="float-right -mt-2.5 -mr-2.5 flex">
                     <button type="button" className="btn-quiet px-3" aria-label={`Move question ${i + 1} up`} disabled={!i} onClick={() => move(i, -1)}><Icon name="up" /></button>
                     <button type="button" className="btn-quiet px-3" aria-label={`Move question ${i + 1} down`} disabled={i === questions.length - 1} onClick={() => move(i, 1)}><Icon name="down" /></button>
                   </div>
                 )}
+                {!exam.started && (
+                  <select aria-label={`Question ${i + 1} type`} className="field clear-both mb-3 sm:max-w-64" value={q.type}
+                    onChange={(e) => {
+                      const next = blank(e.target.value as Question['type']);
+                      const change = () => update((all) => all.with(i, { ...next, text: q.text || next.text, key: q.key, _id: q._id }));
+                      if (q.correct != null || q.accepted?.some(Boolean) || q.prompts?.some(Boolean) || q.markSplit ||
+                          (q.type !== 'truefalse' && q.options.some(Boolean))) {
+                        ask({ title: 'Change question type?', body: 'The question text will stay. Choices, answer keys and marks will reset.', action: 'Change type', run: change });
+                      } else change();
+                    }}>
+                    {kinds.map((type) => <option key={type} value={type}>{labels[type]}</option>)}
+                  </select>
+                )}
                 <textarea
-                  className="field clear-both" rows={2} placeholder="Type the question here" aria-label={`Question ${i + 1} text`} required maxLength={5000}
+                  className="field clear-both" rows={2} placeholder={q.type === 'blank' ? 'Use ___ for the missing word' : 'Type the question here'} aria-label={`Question ${i + 1} text`} required maxLength={5000}
                   value={q.text} onChange={(e) => patch(q.key, { text: e.target.value })}
                 />
+                <QuestionFields q={q} locked={exam.started} patch={(fields) => patch(q.key, fields)} />
                 {q.type === 'mcq' && (
                   <div className="mt-3 space-y-2">
                     <p className={q.correct === null ? 'font-semibold text-amber' : ''}>{q.correct === null ? 'Select the correct option' : 'The selected option is correct'}</p>
                     {q.options.map((option, n) => (
-                      <div key={n} className="flex items-center gap-2">
+                      <div key={n} className="-mx-2 flex items-center gap-1 sm:mx-0 sm:gap-2">
                         <label className="flex size-11 shrink-0 items-center justify-center">
                           <input
                             type="radio" name={`correct-${q.key}`} className="size-5 accent-leaf" aria-label={`Option ${n + 1} is correct`}
@@ -299,15 +343,20 @@ function Editor({ exam }: { exam: Draft }) {
           ))}
         </ol>
         {!exam.started && (
-          <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" className="btn" onClick={() => update((all) => [...all, blank('mcq')])}><Icon name="plus" /> Multiple choice</button>
-            <button type="button" className="btn" onClick={() => update((all) => [...all, blank('written')])}><Icon name="plus" /> Written question</button>
+          <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {kinds.map((type) => (
+              <button key={type} type="button" className="btn px-1 sm:px-3" onClick={() => {
+                const row = blank(type);
+                update((all) => untouched && type !== 'mcq' ? [row] : [...all, row]);
+                requestAnimationFrame(() => document.getElementById(row.key)?.scrollIntoView({ block: 'start' }));
+              }}><Icon name="plus" /> {labels[type]}</button>
+            ))}
           </div>
         )}
         {error && <p role="alert" className="error mt-5">{error}</p>}
         <div className="savebar">
-          <p className="grow font-medium" aria-live="polite">{questions.length} {questions.length === 1 ? 'question' : 'questions'}, {total} {total === 1 ? 'mark' : 'marks'}</p>
-          <button className="btn btn-main" disabled={busy || !batches.data || invalidBatch || !!(opens && closes && opens >= closes)}>{busy ? 'Saving…' : exam._id ? 'Save changes' : 'Create exam'}</button>
+          <p className="grow font-medium" aria-live="polite">{questions.length} {questions.length === 1 ? 'question' : 'questions'}, {unequal ? 'Check section marks' : `${Number(total.toFixed(2))} ${total === 1 ? 'mark' : 'marks'}`}</p>
+          <button className="btn btn-main" disabled={busy || !batches.data || invalidBatch || unequal || !!(opens && closes && opens >= closes)}>{busy ? 'Saving…' : exam._id ? 'Save changes' : 'Create exam'}</button>
         </div>
       </form>
       {addingBatch && <BatchDialog onClose={() => setAddingBatch(false)} onSaved={async (batch) => {
@@ -344,7 +393,7 @@ function PasteQuestions({ onAdd, onClose }: { onAdd: (questions: Question[]) => 
       <Field label="Copy them from Word or anywhere, and paste here">
         <textarea className="field" rows={10} spellCheck={false} placeholder={EXAMPLE} value={text} onChange={(e) => setText(e.target.value)} />
       </Field>
-      <p className="mt-2 text-sm">Number each question. Start options with a) b) c) or ক) খ) গ). Add “Answer: b” or “উত্তর: খ” if you have it. A question without options becomes a written question.</p>
+      <p className="mt-2 text-sm">Number each question. Start options with a) b) c) or ক) খ) গ). Add “Answer: b” or “উত্তর: খ” if you have it. Questions without choices start as descriptive answers. You can change their type in the editor.</p>
       <p role="status" className="mt-3 font-semibold">
         {!!found.length && `Found ${found.filter((q) => q.type === 'mcq').length} multiple choice and ${found.filter((q) => q.type === 'written').length} written.`}
         {!!noAnswer && <span className="text-amber"> {noAnswer} still need the correct option chosen.</span>}

@@ -45,13 +45,20 @@ export class Session {
   @Prop({ type: [SchemaFactory.createForClass(AttendanceRecord)], default: [] }) attendance: AttendanceRecord[];
 }
 
+export const QUESTION_TYPES = ['mcq', 'blank', 'truefalse', 'matching', 'short', 'written'] as const;
+export type QuestionType = typeof QUESTION_TYPES[number];
+
 @Schema()
 export class Question {
   _id: Types.ObjectId;
-  @Prop({ type: String, enum: ['mcq', 'written'], required: true }) type: 'mcq' | 'written';
+  @Prop({ type: String, enum: QUESTION_TYPES, required: true }) type: QuestionType;
   @Prop({ required: true }) text: string;
   @Prop({ type: [String], default: [] }) options: string[];
   @Prop({ type: Number, default: null }) correct: number | null;
+  @Prop({ type: [String], default: undefined }) accepted?: string[];
+  @Prop({ type: [String], default: undefined }) prompts?: string[];
+  @Prop({ type: [Number], default: undefined }) matchKey?: number[];
+  @Prop() markSplit?: string;
   @Prop({ required: true }) marks: number;
 }
 
@@ -68,6 +75,9 @@ export class Exam {
   // Both are missing on exams saved before they existed, and lean() reads skip defaults.
   @Prop({ default: 0 }) negativeMarks?: number;
   @Prop({ default: false }) shuffle?: boolean;
+  // Zero or missing means answer all questions of this type.
+  @Prop({ default: 0 }) shortLimit?: number;
+  @Prop({ default: 0 }) writtenLimit?: number;
   @Prop({ type: [SchemaFactory.createForClass(Question)], default: [] }) questions: Question[];
 }
 
@@ -76,6 +86,7 @@ export class Answer {
   @Prop({ type: Types.ObjectId, required: true }) question: Types.ObjectId;
   @Prop({ type: Number, default: null }) choice: number | null;
   @Prop({ default: '' }) text: string;
+  @Prop({ type: [Number], default: undefined }) matches?: number[];
   @Prop({ type: Number, default: null }) marks: number | null;
 }
 

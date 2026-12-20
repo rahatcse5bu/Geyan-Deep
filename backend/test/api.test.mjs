@@ -320,3 +320,120 @@ test('an old schedule remains readable until replaced by explicit days and times
   await ok(admin('PUT', `/batches/${batchA._id}`, { name: 'A', classLevel: 9, schedule }));
   assert.deepEqual((await read()).schedule, schedule);
 });
+
+const blankQuestion = { ...written, type: 'blank', text: 'পানির ___ অবস্থা।', accepted: ['তিন', '৩'], marks: 1 };
+const truth = { ...written, type: 'truefalse', text: 'Light travels in straight lines.', correct: 0, marks: 1 };
+const matching = {
+  ...written,
+  type: 'matching',
+  text: 'মিল করো',
+  prompts: ['A', 'B', 'C', 'D'],
+  options: ['One', 'Two', 'Three', 'Four', 'Five', 'Six'],
+  matchKey: [2, 3, 5, 1],
+  marks: 8,
+};
+const short = { ...written, type: 'short', marks: 3 };
+const long = { ...written, markSplit: '2 + 6', marks: 8 };
+
+test('six-section paper totals 90, resumes partial matches and protects answer keys through closing', async () => {
+  const pupil = await ok(
+    admin('POST', '/students', {
+      name: 'Paper tester',
+      batch: batchA._id,
+      guardianPhone: '01712345678',
+      guardianName: '',
+      phone: '',
+    }),
+  );
+  const repeat = (q, n) => Array(n).fill(q);
+  const body = examBody({
+    batches: [batchA._id],
+    shortLimit: 10,
+    writtenLimit: 4,
+    negativeMarks: 0.5,
+    questions: [
+      ...repeat({ ...mcq, marks: 1 }, 10),
+      ...repeat(blankQuestion, 5),
+      ...repeat(truth, 5),
+      matching,
+      ...repeat(short, 12),
+      ...repeat(long, 6),
+    ],
+  });
+  const exam = await ok(admin('POST', '/exams', body));
+  const path = '/exams/' + exam._id;
+  const c = await login(pupil);
+  assert.equal((await ok(c('GET', '/portal/me'))).exams.find((e) => e._id === exam._id).total, 90);
+  const start = await ok(c('POST', '/portal' + path + '/start', {}));
+  assert.equal(start.total, 90);
+  assert.ok(start.questions.every((q) => !('correct' in q || 'accepted' in q || 'matchKey' in q)));
+  const id = (i) => start.questions[i]._id;
+  const match = { question: id(20), matches: [2, -1, 5, 0] };
+  const send = (answers) => c('PUT', '/portal' + path + '/answers', { answers });
+  assert.equal((await send([{ ...match, matches: [2, 2] }])).status, 400);
+  assert.equal((await send([{ ...match, matches: [6] }])).status, 400);
+  assert.equal((await send(Array.from({ length: 11 }, (_, i) => ({ question: id(i + 21), text: 'a' })))).status, 400);
+  await ok(send([match]));
+  const resume = await ok(c('GET', '/portal' + path));
+  assert.deepEqual(resume.attempt.answers[0].matches, match.matches);
+  assert.equal(
+    (
+      await c('POST', '/portal' + path + '/submit', {
+        answers: Array.from({ length: 5 }, (_, i) => ({ question: id(i + 33), text: 'a' })),
+      })
+    ).status,
+    400,
+  );
+  const answers = [
+    match,
+    { question: id(0), choice: 1 },
+    { question: id(10), text: ' 3 ' },
+    { question: id(11), text: 'তিন' },
+    { question: id(15), choice: 0 },
+    { question: id(16), choice: 1 },
+    { question: id(21), text: 'short' },
+    { question: id(33), text: 'long' },
+  ];
+  const submitted = await ok(c('POST', '/portal' + path + '/submit', { answers }));
+  assert.equal(submitted.questions, null);
+  assert.deepEqual(submitted.attempt.answers, []);
+  const results = await ok(admin('GET', path + '/results'));
+  assert.equal(results.total, 90);
+  const [a] = results.attempts;
+  assert.equal(a.graded, false);
+  assert.equal(a.score, 8);
+  assert.equal(a.answers[20].marks, 4);
+  await ok(
+    admin('PUT', '/attempts/' + a._id + '/marks', {
+      marks: [
+        { question: id(21), marks: 2 },
+        { question: id(33), marks: 7 },
+      ],
+    }),
+  );
+  const edit = { ...body, questions: exam.questions, endsAt: iso(-1000) };
+  assert.equal((await admin('PUT', path, { ...edit, shortLimit: 9 })).status, 409);
+  edit.questions[10].accepted = ['তিন'];
+  await ok(admin('PUT', path, edit));
+  const result = await ok(c('GET', '/portal' + path));
+  assert.equal(result.attempt.graded, true);
+  assert.equal(result.attempt.score, 16);
+  assert.deepEqual(result.questions[20].matchKey, matching.matchKey);
+  assert.deepEqual(result.questions[10].accepted, ['তিন']);
+  assert.equal((await ok(admin('GET', '/students/' + pupil._id))).exams.find((e) => e.examId === exam._id).total, 90);
+});
+
+test('reject invalid keys, inconsistent optional marks, and invalid mark splits', async () => {
+  for (const questions of [
+    [{ ...blankQuestion, accepted: [' '] }],
+    [{ ...truth, correct: 2 }],
+    [{ ...matching, matchKey: [0, 1, 2, 2] }],
+    [{ ...long, markSplit: '2 + 5' }],
+  ]) {
+    assert.equal((await admin('POST', '/exams', examBody({ questions }))).status, 400);
+  }
+  assert.equal(
+    (await admin('POST', '/exams', examBody({ questions: [short, { ...short, marks: 4 }], shortLimit: 1 }))).status,
+    400,
+  );
+});

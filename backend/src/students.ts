@@ -98,7 +98,7 @@ export class StudentsController {
     const [sessions, attempts] = await Promise.all([
       this.sessions.find({ 'attendance.student': id }).sort({ date: -1, time: -1 }).lean(),
       this.attempts.find({ student: id, submittedAt: { $ne: null } }).sort({ submittedAt: -1 })
-        .populate<{ exam: Exam & { _id: Types.ObjectId } }>('exam', 'title questions').lean(),
+        .populate<{ exam: Exam & { _id: Types.ObjectId } }>('exam', 'title questions shortLimit writtenLimit').lean(),
     ]);
     return {
       student,
@@ -108,7 +108,7 @@ export class StudentsController {
       })),
       exams: attempts.map((a) => ({
         _id: a._id, examId: a.exam._id, title: a.exam.title, submittedAt: a.submittedAt,
-        score: a.score, total: totalMarks(a.exam.questions), graded: a.graded,
+        score: a.score, total: totalMarks(a.exam), graded: a.graded,
       })),
     };
   }

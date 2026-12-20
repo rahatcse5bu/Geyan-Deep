@@ -26,15 +26,15 @@ export default function Batches() {
           {shown.map((b) => (
             <li key={b._id}>
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-                <div className="grow basis-56">
+                <div className="grow basis-full sm:basis-56">
                   <p className="text-xl leading-snug font-bold">{batchLabel(b)}</p>
                   <p className="text-muted">{scheduleLabel(b.schedule)}</p>
                 </div>
-                <div>
+                <div className="max-sm:grow">
                   <p className="text-sm">Attendance</p>
                   {b.marked ? <Share part={b.attended} whole={b.marked} low={75} /> : <p>Not taken yet</p>}
                 </div>
-                <Link className="btn" href={`/students?batch=${b._id}`}><Icon name="students" /> {b.studentCount} {b.studentCount === 1 ? 'student' : 'students'}</Link>
+                <Link className="btn max-sm:px-2" href={`/students?batch=${b._id}`}><Icon name="students" /> {b.studentCount} {b.studentCount === 1 ? 'student' : 'students'}</Link>
               </div>
               <div className="flex flex-wrap gap-x-2">
                 <Link className="btn-quiet" href={`/exams/new?batch=${b._id}`}><Icon name="exams" /> Create exam</Link>

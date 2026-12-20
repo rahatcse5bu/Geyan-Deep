@@ -1,5 +1,5 @@
 import {
-  Body, ConflictException, Controller, ForbiddenException, Get, NotFoundException, Param, Post, Put, Req, Res,
+  BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, NotFoundException, Param, Post, Put, Req, Res,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectModel, ParseObjectIdPipe } from '@nestjs/mongoose';
@@ -30,6 +30,7 @@ class AnswerDto {
   @IsMongoId() question: string;
   @IsOptional() @IsInt() @Min(0) @Max(7) choice?: number | null;
   @IsOptional() @IsString() @MaxLength(20_000) text?: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(30) @IsInt({ each: true }) @Min(-1, { each: true }) matches?: number[];
 }
 
 class AnswersDto {
@@ -101,7 +102,7 @@ export class PortalController {
         const a = attempts.find((x) => x.exam.equals(e._id));
         return {
           _id: e._id, title: e.title, startsAt: e.startsAt, endsAt: e.endsAt, durationMinutes: e.durationMinutes,
-          total: totalMarks(e.questions),
+          total: totalMarks(e),
           attempt: a ? { submittedAt: a.submittedAt, score: a.score, graded: a.graded } : null,
         };
       }),
@@ -159,10 +160,11 @@ export class PortalController {
 
   @Put('exams/:id/answers')
   async save(@Param('id', ParseObjectIdPipe) id: Types.ObjectId, @Body() dto: AnswersDto, @Req() req: Request) {
-    const attempt = await this.ownAttempt(id, req);
+    const exam = await this.exam(id);
+    const attempt = await this.ownAttempt(exam, req);
     const saved = await this.attempts.updateOne(
       { _id: attempt._id, submittedAt: null, deadline: { $gte: new Date(Date.now() - GRACE_MS) } },
-      { answers: this.toAnswers(dto) },
+      { answers: this.toAnswers(exam, dto) },
     );
     if (!saved.matchedCount) throw new ForbiddenException('সময় শেষ, উত্তর আর বদলানো যাবে না');
     return { ok: true };
@@ -171,14 +173,39 @@ export class PortalController {
   @Post('exams/:id/submit')
   async submit(@Param('id', ParseObjectIdPipe) id: Types.ObjectId, @Body() dto: AnswersDto, @Req() req: Request) {
     const exam = await this.exam(id);
-    const attempt = await this.ownAttempt(id, req);
+    const attempt = await this.ownAttempt(exam, req);
     const inTime = Date.now() <= attempt.deadline.getTime() + GRACE_MS;
-    await this.service.finish(attempt, exam, inTime ? this.toAnswers(dto) : attempt.answers);
+    if (!attempt.submittedAt) await this.service.finish(attempt, exam, inTime ? this.toAnswers(exam, dto) : attempt.answers);
     return this.show(exam, await this.visitor(req, exam));
   }
 
-  private toAnswers = (dto: AnswersDto) =>
-    dto.answers.map((a) => ({ question: new Types.ObjectId(a.question), choice: a.choice ?? null, text: a.text ?? '' }));
+  private toAnswers(exam: Exam, dto: AnswersDto) {
+    const pending = new Map(exam.questions.map((q) => [String(q._id), q]));
+    const remaining = { short: exam.shortLimit || Infinity, written: exam.writtenLimit || Infinity };
+    return dto.answers.map((a) => {
+      const q = pending.get(a.question);
+      if (!q) throw new BadRequestException('প্রশ্নের নম্বর সঠিক নয়');
+      pending.delete(a.question);
+      const empty = { question: q._id, choice: null, text: '' };
+      if (q.type === 'mcq' || q.type === 'truefalse') {
+        if (a.choice != null && a.choice >= q.options.length) throw new BadRequestException('সঠিক বিকল্প বেছে নিন');
+        return { ...empty, choice: a.choice ?? null };
+      }
+      if (q.type === 'matching') {
+        // A -1 keeps an unanswered row in its original position.
+        const matches = a.matches ?? [];
+        const chosen = matches.filter((n) => n >= 0);
+        if (matches.length > q.prompts!.length || chosen.some((n) => n >= q.options.length) ||
+            new Set(chosen).size !== chosen.length) throw new BadRequestException('প্রতিটি সারির জন্য আলাদা উত্তর বেছে নিন');
+        return { ...empty, matches };
+      }
+      const text = a.text ?? '';
+      if (q.type !== 'blank' && text.trim() && --remaining[q.type] < 0) {
+        throw new BadRequestException('নির্ধারিত সংখ্যার বেশি প্রশ্নের উত্তর দেওয়া যাবে না');
+      }
+      return { ...empty, text };
+    });
+  }
 
   private async exam(id: Types.ObjectId) {
     const exam = await this.exams.findById(id).lean();
@@ -198,8 +225,8 @@ export class PortalController {
     return { student: null, attempt: guest ? await this.attempts.findOne({ _id: guest, exam: exam._id }).lean() : null };
   }
 
-  private async ownAttempt(examId: Types.ObjectId, req: Request) {
-    const { attempt } = await this.visitor(req, await this.exam(examId));
+  private async ownAttempt(exam: Lean<Exam>, req: Request) {
+    const { attempt } = await this.visitor(req, exam);
     if (!attempt) throw new ForbiddenException('আগে পরীক্ষা শুরু করুন');
     return attempt;
   }
@@ -217,7 +244,8 @@ export class PortalController {
     const reveal = !!attempt?.submittedAt && now >= exam.endsAt;
     return {
       _id: exam._id, title: exam.title, instructions: exam.instructions, startsAt: exam.startsAt, endsAt: exam.endsAt,
-      durationMinutes: exam.durationMinutes, questionCount: exam.questions.length, total: totalMarks(exam.questions),
+      durationMinutes: exam.durationMinutes, questionCount: exam.questions.length, total: totalMarks(exam),
+      shortLimit: exam.shortLimit, writtenLimit: exam.writtenLimit,
       negativeMarks: exam.negativeMarks ?? 0,
       now,
       access: this.access(exam, visitor),
@@ -227,12 +255,13 @@ export class PortalController {
         ...(attempt.submittedAt ? { score: attempt.score, graded: attempt.graded } : {}),
         answers: attempt.submittedAt && !reveal
           ? []
-          : attempt.answers.map((a) => ({ question: a.question, choice: a.choice, text: a.text, marks: reveal ? a.marks : null })),
+          : attempt.answers.map((a) => ({ question: a.question, choice: a.choice, text: a.text, matches: a.matches, marks: reveal ? a.marks : null })),
       },
       questions: attempt && (!attempt.submittedAt || reveal)
         ? (exam.shuffle ? shuffled(exam.questions, attempt._id) : exam.questions).map((q) => ({
             _id: q._id, type: q.type, text: q.text, options: q.options, marks: q.marks,
-            ...(reveal ? { correct: q.correct } : {}),
+            prompts: q.prompts, markSplit: q.markSplit,
+            ...(reveal ? { correct: q.correct, accepted: q.accepted, matchKey: q.matchKey } : {}),
           }))
         : null,
     };

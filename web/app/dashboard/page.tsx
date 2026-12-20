@@ -61,20 +61,20 @@ export default function Dashboard() {
   return (
     <>
       <header className="border-b border-line bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-8">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-3 sm:px-8 sm:py-4">
           <Brand />
-          <button className="btn" onClick={() => api('/portal/logout', 'POST').then(() => router.replace('/'), (e) => setError(e.message))}>
+          <button className="btn shrink-0 whitespace-nowrap max-sm:px-2.5 max-sm:text-base" onClick={() => api('/portal/logout', 'POST').then(() => router.replace('/'), (e) => setError(e.message))}>
             <Icon name="logout" /> লগআউট
           </button>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-4 pt-7 pb-16 sm:px-8">
-        <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
+      <main className="mx-auto max-w-6xl px-4 pt-5 pb-16 sm:px-8 sm:pt-7">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 sm:mb-7 sm:gap-4">
           <div>
             <h1 className="text-3xl leading-tight font-bold">{me.name}</h1>
             <p className="text-muted">স্টুডেন্ট আইডি {bn(me.code)}</p>
           </div>
-          <nav aria-label="দ্রুত দেখুন" className="flex flex-wrap gap-2">
+          <nav aria-label="দ্রুত দেখুন" className="flex flex-wrap gap-2 max-sm:w-full max-sm:[&>a]:grow">
             <a className="btn" href="#results"><Icon name="chart" /> ফলাফল</a>
             <a className="btn" href="#attendance"><Icon name="calendar" /> হাজিরা</a>
           </nav>
@@ -82,12 +82,12 @@ export default function Dashboard() {
         <div className="grid items-start gap-7 lg:grid-cols-[1.4fr_1fr]">
           <div className="min-w-0 space-y-7">
             {open.map((e) => (
-              <section key={e._id} className="rounded-3xl bg-plum p-6 text-white sm:p-8">
+              <section key={e._id} className="rounded-3xl bg-plum p-4 text-white sm:p-8">
                 <p className="flex items-center gap-2 font-medium text-[#c9f8df]"><span className="size-2.5 rounded-full bg-[#78e9b2]" />{e.attempt ? 'আপনার পরীক্ষা চলছে' : 'এখন পরীক্ষা দেওয়া যাবে'}</p>
-                <h2 className="mt-3 text-3xl leading-snug font-bold">{e.title}</h2>
+                <h2 className="mt-3 text-2xl leading-snug font-bold text-balance sm:text-3xl">{e.title}</h2>
                 <p className="mt-1">সময় {bn(e.durationMinutes)} মিনিট · পূর্ণমান {bn(e.total)}</p>
                 <p>শেষ হবে {dateTime(e.endsAt)}</p>
-                <Link className="btn mt-5" href={`/exam/${e._id}`}>{e.attempt ? 'পরীক্ষায় ফিরুন' : 'পরীক্ষা দিন'} <Icon name="arrow" /></Link>
+                <Link className="btn mt-5 max-sm:w-full" href={`/exam/${e._id}`}>{e.attempt ? 'পরীক্ষায় ফিরুন' : 'পরীক্ষা দিন'} <Icon name="arrow" /></Link>
               </section>
             ))}
             {(!!coming.length || !open.length) && (

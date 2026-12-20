@@ -80,7 +80,7 @@ function ScheduleFields({ initial }: { initial?: Batch['schedule'] }) {
         ))}
       </div>
       {showDayError && <p role="alert" className="text-sm font-medium text-lamp">Select at least one class day.</p>}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid gap-3 min-[360px]:grid-cols-2">
         <Field label="Start time">
           <input type="time" className="field px-2" name="startTime" required value={startTime} onChange={(e) => setStartTime(e.target.value)} />
         </Field>

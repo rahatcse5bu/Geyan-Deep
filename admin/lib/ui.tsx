@@ -48,7 +48,7 @@ export function Page({ title, note, action, children }: { title: string; note?: 
   const router = useRouter();
   const [, parent, detail] = usePathname().split('/');
   return (
-    <main className="mx-auto w-full max-w-6xl px-4 pt-6 pb-28 md:px-7 md:pt-9 md:pb-16 lg:px-10">
+    <main className="mx-auto w-full max-w-6xl px-3 pt-4 pb-[calc(6rem+env(safe-area-inset-bottom))] min-[375px]:px-4 md:px-7 md:pt-9 md:pb-16 lg:px-10">
       {detail && (
         <Link className="btn-quiet -mt-3 mb-3 -ml-2.5" href={`/${parent}`} onNavigate={(e) => {
           if (!unsaved.current) return;
@@ -58,12 +58,12 @@ export function Page({ title, note, action, children }: { title: string; note?: 
           <Icon name="back" /> Back to {parent}
         </Link>
       )}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-6">
         <div>
           <h1 className="text-3xl leading-tight font-bold text-balance lg:text-4xl">{title}</h1>
           {note && <p className="mt-1 text-muted">{note}</p>}
         </div>
-        <div className="flex flex-wrap gap-2 empty:hidden">{action}</div>
+        <div className="flex max-w-full flex-wrap gap-2 empty:hidden max-sm:has-[>:nth-child(2)]:w-full max-sm:[&>.btn]:grow max-sm:[&>.btn]:px-2.5">{action}</div>
       </div>
       {children}
     </main>
@@ -72,7 +72,7 @@ export function Page({ title, note, action, children }: { title: string; note?: 
 
 export function Search({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   return (
-    <div className="relative min-w-0">
+    <div className="relative min-w-0 max-sm:w-full">
       <Icon name="search" className="pointer-events-none absolute top-1/2 left-3.5 size-5 -translate-y-1/2 text-muted" />
       <input type="search" className="field pl-11" aria-label={label} placeholder={label} value={value} onChange={(e) => onChange(e.target.value)} />
     </div>
@@ -122,10 +122,10 @@ export function Share({ part, whole, low = 0 }: { part: number; whole: number; l
   const percent = whole ? Math.round((part / whole) * 100) : 0;
   return (
     <span className="flex items-center gap-2">
-      <span aria-hidden className="h-2 w-16 shrink-0 overflow-hidden rounded-full bg-line">
+      <span aria-hidden className="h-2 w-11 overflow-hidden rounded-full bg-line sm:w-16">
         <span className={`block h-full rounded-full ${percent < low ? 'bg-lamp' : 'bg-leaf'}`} style={{ width: `${percent}%` }} />
       </span>
-      <span className={`tabular-nums ${percent < low ? 'font-semibold text-lamp' : ''}`}>{percent}%</span>
+      <span className={`shrink-0 whitespace-nowrap tabular-nums ${percent < low ? 'font-semibold text-lamp' : ''}`}>{percent}%</span>
     </span>
   );
 }
@@ -134,9 +134,9 @@ export function Filter<T extends string>({ label, value, options, onChange }: {
   label: string; value: T; options: [T, string][]; onChange: (value: T) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-2xl border border-line bg-white p-1 shadow-xs">
+    <div role="group" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-2xl border border-line bg-white p-1 shadow-xs max-sm:grow max-sm:has-[>:nth-child(4)]:grid max-sm:has-[>:nth-child(4)]:grid-cols-2">
       {options.map(([key, text]) => (
-        <button key={key} type="button" aria-pressed={value === key} className={`btn border-transparent px-3 shadow-none ${value === key ? 'btn-on' : 'text-muted'}`} onClick={() => onChange(key)}>
+        <button key={key} type="button" aria-pressed={value === key} className={`btn grow border-transparent px-2 shadow-none sm:px-3 ${value === key ? 'btn-on' : 'text-muted'}`} onClick={() => onChange(key)}>
           {text}
         </button>
       ))}
@@ -181,7 +181,7 @@ export function FormDialog({ title, save, wide, onSave, onClose, children }: {
       >
         {children}
         {error && <p role="alert" className="error">{error}</p>}
-        <div className="flex justify-end gap-2">
+        <div className="dialog-actions">
           <button type="button" className="btn" disabled={busy} onClick={onClose}>Cancel</button>
           <button className="btn btn-main" disabled={busy}>{busy ? 'Saving…' : save}</button>
         </div>

@@ -10,15 +10,20 @@ import {
 import { Model, Types } from 'mongoose';
 import { ExamsService } from './exams.service.js';
 import { grade, totalMarks } from './grading.js';
-import { Attempt, Batch, Exam, Question, Student } from './schemas.js';
+import { Attempt, Batch, Exam, Question, QUESTION_TYPES, type QuestionType, Student } from './schemas.js';
+import { asciiDigits } from './text.js';
 
 class QuestionDto {
   @IsOptional() @IsMongoId() _id?: string;
-  @IsIn(['mcq', 'written']) type: 'mcq' | 'written';
+  @IsIn(QUESTION_TYPES) type: QuestionType;
   @IsString() @IsNotEmpty({ message: 'Every question needs its text' }) @MaxLength(5000) text: string;
-  @IsArray() @ArrayMaxSize(8) @IsString({ each: true }) @IsNotEmpty({ each: true, message: 'Fill in every option' })
+  @IsArray() @ArrayMaxSize(30) @IsString({ each: true }) @IsNotEmpty({ each: true, message: 'Fill in every option' })
   @MaxLength(1000, { each: true }) options: string[];
   @IsOptional() @IsInt() correct: number | null;
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(500, { each: true }) accepted?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(30) @IsString({ each: true }) @MaxLength(1000, { each: true }) prompts?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(30) @IsInt({ each: true }) matchKey?: number[];
+  @IsOptional() @IsString() @MaxLength(100) markSplit?: string;
   @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.25) @Max(1000) marks: number;
 }
 
@@ -32,6 +37,8 @@ class ExamDto {
   @IsInt({ message: 'Enter the time limit in whole minutes' }) @Min(1) @Max(600) durationMinutes: number;
   @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Enter the marks cut for a wrong answer, or 0' }) @Min(0) @Max(100) negativeMarks: number;
   @IsBoolean() shuffle: boolean;
+  @IsOptional() @IsInt() @Min(0) @Max(300) shortLimit?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(300) writtenLimit?: number;
   @IsArray() @ArrayMinSize(1, { message: 'Add at least one question' }) @ArrayMaxSize(300)
   @ValidateNested({ each: true }) @Type(() => QuestionDto) questions: QuestionDto[];
 }
@@ -45,9 +52,44 @@ class MarksDto {
   @IsArray() @ArrayMaxSize(300) @ValidateNested({ each: true }) @Type(() => MarkDto) marks: MarkDto[];
 }
 
-/** What must stay fixed once someone has started: everything except wording and the correct option. */
-const shape = (questions: { _id?: unknown; type: string; options: string[]; marks: number }[]) =>
-  JSON.stringify(questions.map((q) => [String(q._id), q.type, q.options.length, q.marks]));
+const shape = ({ questions, shortLimit, writtenLimit }: Pick<Exam, 'questions' | 'shortLimit' | 'writtenLimit'>) =>
+  JSON.stringify([shortLimit || 0, writtenLimit || 0, questions.map((q) =>
+    [String(q._id), q.type, q.options.length, q.prompts?.length, q.marks])]);
+
+function cleanQuestion(q: QuestionDto, i: number): Question {
+  const invalid = (message: string): never => { throw new BadRequestException(`Question ${i + 1} · ${message}`); };
+  if (!q.text.trim()) invalid('Enter the question text');
+  const base: Question = {
+    _id: new Types.ObjectId(q._id), type: q.type, text: q.text.trim(), marks: q.marks, correct: null, options: [],
+  };
+  if (q.type === 'short' || q.type === 'written') {
+    if (q.markSplit?.trim()) {
+      const parts = asciiDigits(q.markSplit).split('+').map(Number);
+      if (parts.length < 2 || parts.some((n) => !Number.isFinite(n) || n <= 0) ||
+          Math.abs(parts.reduce((a, b) => a + b, 0) - q.marks) > 0.00001) invalid('Part marks must add up to the question marks');
+      base.markSplit = parts.join(' + ');
+    }
+    return base;
+  }
+  if (q.type === 'blank') {
+    const accepted = q.accepted?.map((s) => s.trim()).filter(Boolean);
+    if (!accepted?.length) invalid('Enter at least one accepted answer');
+    return { ...base, accepted };
+  }
+  const options = q.type === 'truefalse' ? ['শুদ্ধ', 'অশুদ্ধ'] : q.options.map((s) => s.trim());
+  if (options.length < 2 || options.some((s) => !s)) invalid('Fill in at least two choices');
+  if (q.type === 'matching') {
+    const prompts = (q.prompts ?? []).map((s) => s.trim());
+    const matchKey = q.matchKey ?? [];
+    if (prompts.length < 2 || prompts.some((s) => !s)) invalid('Fill in at least two left-side prompts');
+    if (new Set(options).size !== options.length) invalid('Use different right-side choices');
+    if (matchKey.length !== prompts.length || new Set(matchKey).size !== prompts.length ||
+        matchKey.some((n) => n < 0 || n >= options.length)) invalid('Choose a different match for every prompt');
+    return { ...base, options, prompts, matchKey };
+  }
+  if (options.length > 8 || q.correct == null || q.correct < 0 || q.correct >= options.length) invalid('Choose the correct option');
+  return { ...base, options, correct: q.correct };
+}
 
 @Controller()
 export class ExamsController {
@@ -73,7 +115,7 @@ export class ExamsController {
     return exams.map(({ questions, ...e }) => ({
       ...e,
       questionCount: questions.length,
-      total: totalMarks(questions),
+      total: totalMarks({ questions, ...e }),
       submitted: byExam.get(String(e._id))?.submitted ?? 0,
       toMark: byExam.get(String(e._id))?.toMark ?? 0,
     }));
@@ -95,7 +137,7 @@ export class ExamsController {
     const current = await this.find(id);
     const next = await this.clean(dto);
     const attempts = await this.attempts.find({ exam: id }).lean();
-    if (attempts.length && shape(current.questions) !== shape(next.questions)) {
+    if (attempts.length && shape(current) !== shape(next)) {
       throw new ConflictException(
         'Students have already started this exam. You can fix wording and correct answers, but not add, remove, reorder or re-mark questions.',
       );
@@ -126,7 +168,7 @@ export class ExamsController {
       batch: { $in: exam.batches },
       _id: { $nin: attempts.flatMap((a) => (a.student ? [a.student._id] : [])) },
     }).sort({ code: 1 }).lean();
-    return { exam, total: totalMarks(exam.questions), attempts, missing };
+    return { exam, total: totalMarks(exam), attempts, missing };
   }
 
   @Put('attempts/:id/marks')
@@ -158,15 +200,16 @@ export class ExamsController {
 
   private async clean(dto: ExamDto) {
     if (dto.endsAt <= dto.startsAt) throw new BadRequestException('The exam must close after it opens');
-    const questions = dto.questions.map((q, i): Question => {
-      const _id = new Types.ObjectId(q._id);
-      if (q.type === 'written') return { ...q, _id, options: [], correct: null };
-      if (q.options.length < 2) throw new BadRequestException(`Question ${i + 1} needs at least two options`);
-      if (q.correct == null || q.correct < 0 || q.correct >= q.options.length) {
-        throw new BadRequestException(`Choose the correct option for question ${i + 1}`);
+    const questions = dto.questions.map(cleanQuestion);
+    if (new Set(questions.map((q) => String(q._id))).size !== questions.length) throw new BadRequestException('Duplicate question ID');
+    for (const type of ['short', 'written'] as const) {
+      const limit = type === 'short' ? dto.shortLimit : dto.writtenLimit;
+      if (!limit) continue;
+      const group = questions.filter((q) => q.type === type);
+      if (limit > group.length || group.some((q) => q.marks !== group[0].marks)) {
+        throw new BadRequestException('For an optional section, use equal marks and a valid number of required answers.');
       }
-      return { ...q, _id, correct: q.correct };
-    });
+    }
     const batches = dto.batches.map((b) => new Types.ObjectId(b));
     if (batches.length && await this.batches.countDocuments({ _id: { $in: batches } }) !== batches.length) {
       throw new BadRequestException('Choose existing batches and select each batch only once.');

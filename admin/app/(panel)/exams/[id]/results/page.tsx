@@ -10,6 +10,7 @@ import { Icon } from '@/lib/icons';
 import { missedExamMessage, scoreMessage } from '@/lib/messages';
 import { toast } from '@/lib/overlays';
 import { PdfButton } from '@/lib/pdf';
+import { labels } from '@/lib/question-fields';
 import { ascii } from '@/lib/paste';
 import { showPhone } from '@/lib/student-form';
 import type { Exam, Question, Student } from '@/lib/types';
@@ -19,7 +20,7 @@ import { SendMany, WhatsApp, type Letter } from '@/lib/whatsapp';
 type Attempt = {
   _id: string; student?: Pick<Student, '_id' | 'name' | 'code' | 'guardianPhone'>; guestName?: string; guestPhone?: string;
   submittedAt: string | null; score: number; graded: boolean;
-  answers: { question: string; choice: number | null; text: string; marks: number | null }[];
+  answers: { question: string; choice: number | null; text: string; matches?: number[]; marks: number | null }[];
 };
 type Results = { exam: Exam; total: number; attempts: Attempt[]; missing: Student[] };
 type View = 'all' | 'mark';
@@ -161,30 +162,32 @@ export default function ResultsPage() {
         </Section>
       )}
 
-      {!!submitted.length && <Analysis questions={exam.questions} attempts={submitted} />}
+      {!!submitted.length && <Analysis exam={exam} attempts={submitted} />}
     </Page>
   );
 }
 
 /** Which questions the class found hard, hardest first, so the teacher knows what to teach again. */
-function Analysis({ questions, attempts }: { questions: Question[]; attempts: Attempt[] }) {
-  const rows = questions.map((q, i) => {
+function Analysis({ exam, attempts }: { exam: Exam; attempts: Attempt[] }) {
+  const rows = exam.questions.map((q, i) => {
     const answers = attempts.map((a) => a.answers.find((x) => x.question === q._id));
-    const marked = answers.filter((a) => a && a.marks !== null);
+    const optional = (q.type === 'short' && exam.shortLimit) || (q.type === 'written' && exam.writtenLimit);
+    const marked = answers.filter((a) => a && a.marks !== null && (!optional || a.text.trim()));
+    const skipped = optional && !answers.some((a) => a?.text.trim());
     const earned = marked.reduce((sum, a) => sum + Math.max(0, a!.marks!), 0);
     const picks = q.options.map((_, n) => answers.filter((a) => a?.choice === n).length);
-    return { q, i, marked: marked.length, share: marked.length ? earned / (marked.length * q.marks) : 2, earned, picks };
+    return { q, i, skipped, marked: marked.length, share: marked.length ? earned / (marked.length * q.marks) : 2, earned, picks };
   }).sort((a, b) => a.share - b.share);
   return (
     <Section title="Question by question, hardest first">
       <ul className="panel">
-        {rows.map(({ q, i, marked, earned, picks }) => (
+        {rows.map(({ q, i, skipped, marked, earned, picks }) => (
           <li key={q._id} className="px-4 py-3">
             <div className="flex items-start justify-between gap-4">
               <p className="min-w-0 font-semibold whitespace-pre-wrap">{i + 1}. {q.text}</p>
-              {marked ? <Share part={earned} whole={marked * q.marks} low={50} /> : <Chip tone="amber">To mark</Chip>}
+              {marked ? <Share part={earned} whole={marked * q.marks} low={50} /> : skipped ? <Chip>Not chosen</Chip> : <Chip tone="amber">To mark</Chip>}
             </div>
-            {q.type === 'mcq' && (
+            {(q.type === 'mcq' || q.type === 'truefalse') && (
               <ul className="mt-1 flex flex-wrap gap-x-5">
                 {picks.map((n, at) => (
                   <li key={at} className={at === q.correct ? 'font-semibold text-leaf' : ''}>
@@ -203,7 +206,7 @@ function Analysis({ questions, attempts }: { questions: Question[]; attempts: At
 function AnswerSheet({ attempt, questions, onSaved }: { attempt: Attempt; questions: Question[]; onSaved: () => Promise<boolean> }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const needsMarks = questions.some((q) => q.type === 'written' && attempt.answers.some((a) => a.question === q._id && a.text.trim()));
+  const needsMarks = questions.some((q) => (q.type === 'written' || q.type === 'short') && attempt.answers.some((a) => a.question === q._id && a.text.trim()));
 
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -228,14 +231,35 @@ function AnswerSheet({ attempt, questions, onSaved }: { attempt: Attempt; questi
           const a = attempt.answers.find((x) => x.question === q._id);
           return (
             <li key={q._id}>
+              <p className="text-sm font-semibold text-navy">{labels[q.type]} · {q.markSplit && `${q.markSplit} = `}{q.marks} marks</p>
               <p className="font-semibold whitespace-pre-wrap">{i + 1}. {q.text}</p>
-              {q.type === 'mcq' ? (
+              {q.type === 'mcq' || q.type === 'truefalse' ? (
                 <p>
                   {a?.choice == null ? 'No answer.' : q.options[a.choice]}{' '}
                   {a?.choice === q.correct
                     ? <strong className="text-leaf">Correct, +{q.marks}</strong>
                     : <strong className="text-lamp">{a?.choice != null && `Wrong${a.marks ? `, ${a.marks}` : ''}. `}Correct answer: {q.options[q.correct!]}</strong>}
                 </p>
+              ) : q.type === 'blank' ? (
+                <div>
+                  <p>{a?.text || 'No answer'} · <strong>{a?.marks ?? 0} / {q.marks}</strong></p>
+                  <p>Accepted answers · {q.accepted?.join(' / ')}</p>
+                </div>
+              ) : q.type === 'matching' ? (
+                <div>
+                  <ul className="divide-y divide-line rounded-xl bg-white px-3">
+                    {q.prompts?.map((prompt, n) => {
+                      const chosen = a?.matches?.[n] ?? -1;
+                      const correct = q.matchKey![n];
+                      return <li key={n} className="py-2">
+                        <p>{prompt} → {q.options[chosen] ?? 'No answer'}</p>
+                        {chosen === correct ? <strong className="text-leaf">Correct</strong> :
+                          <strong className="text-lamp">Correct match · {q.options[correct]}</strong>}
+                      </li>;
+                    })}
+                  </ul>
+                  <p className="mt-1 font-semibold">{a?.marks ?? 0} / {q.marks}</p>
+                </div>
               ) : a?.text.trim() ? (
                 <>
                   <p className="my-2 rounded bg-white p-3 whitespace-pre-wrap">{a.text}</p>
@@ -244,7 +268,7 @@ function AnswerSheet({ attempt, questions, onSaved }: { attempt: Attempt; questi
                     <input name={q._id} type="number" min={0} max={q.marks} step={0.25} className="field w-24" defaultValue={a.marks ?? ''} />
                   </label>
                 </>
-              ) : <p>No answer, 0 marks</p>}
+              ) : <p>No answer</p>}
             </li>
           );
         })}

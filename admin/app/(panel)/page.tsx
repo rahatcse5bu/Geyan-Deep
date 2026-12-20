@@ -43,9 +43,9 @@ export default function Today() {
           ['Classes today', sessions.data?.length, 'sessions', 'bg-[#fff1d7] text-amber'],
           ['Papers to mark', toMark?.reduce((sum, e) => sum + e.toMark, 0), 'exams', 'bg-[#f7e9f2] text-[#8a416f]'],
         ] as const).map(([label, count, icon, color]) => (
-          <Link key={icon} href={`/${icon}`} className="card flex flex-wrap items-center gap-3 p-4 hover:border-navy sm:p-5">
-            <span className={`flex size-11 items-center justify-center rounded-xl ${color}`}><Icon name={icon} className="size-6" /></span>
-            <span><span className="block text-sm font-medium text-muted">{label}</span>
+          <Link key={icon} href={`/${icon}`} className="card flex items-center gap-2 p-2.5 hover:border-navy sm:gap-3 sm:p-4 lg:p-5">
+            <span className={`flex size-8 shrink-0 items-center justify-center rounded-xl sm:size-11 ${color}`}><Icon name={icon} className="size-5 sm:size-6" /></span>
+            <span><span className="block text-sm leading-tight font-medium text-muted">{label}</span>
               <strong className="block text-3xl leading-tight tabular-nums">{count ?? '—'}</strong>
             </span>
           </Link>

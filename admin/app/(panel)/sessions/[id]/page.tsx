@@ -96,9 +96,9 @@ export default function Attendance() {
             {shown.map((s) => (
               <li key={s._id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
                 <p className="grow basis-40"><span className="mr-2 tabular-nums">{s.code}</span><strong>{s.name}</strong></p>
-                <div role="radiogroup" aria-label={`Attendance for ${s.name}`} className="flex flex-wrap gap-2">
+                <div role="radiogroup" aria-label={`Attendance for ${s.name}`} className="grid w-full grid-cols-[1fr_.8fr_1fr] gap-1.5 sm:flex sm:w-auto">
                   {CHOICES.map(([value, label, color]) => (
-                    <label key={value} className={`flex min-h-11 items-center rounded-md border border-line px-3 font-medium hover:border-navy has-checked:border-transparent has-checked:text-white has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-flame ${color}`}>
+                    <label key={value} className={`flex min-h-11 items-center justify-center rounded-lg border border-line px-1 font-medium hover:border-navy has-checked:border-transparent has-checked:text-white has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-flame sm:w-24 ${color}`}>
                       <input
                         type="radio" disabled={busy} className="sr-only" name={s._id} checked={marks[s._id] === value}
                         onChange={() => setMarks((m) => ({ ...m, [s._id]: value }))}
@@ -113,9 +113,11 @@ export default function Attendance() {
           </ul>
           {problem && <p role="alert" className="error mt-4">{problem}</p>}
           <div className="savebar">
-            <span className="flex grow flex-wrap gap-1.5" aria-live="polite">
-              <Chip tone="leaf">{count('present')} present</Chip><Chip tone="amber">{count('late')} late</Chip><Chip tone="lamp">{count('absent')} absent</Chip>
-
+            <span className="flex grow flex-wrap gap-1.5 max-sm:text-sm max-sm:leading-tight" aria-live="polite">
+              <span className="sm:hidden">{count('present')} present · {count('late')} late<br />{count('absent')} absent</span>
+              <span className="hidden flex-wrap gap-1.5 sm:flex">
+                <Chip tone="leaf">{count('present')} present</Chip><Chip tone="amber">{count('late')} late</Chip><Chip tone="lamp">{count('absent')} absent</Chip>
+              </span>
             </span>
             {changed ? (
               <button className="btn btn-main" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save attendance'}</button>

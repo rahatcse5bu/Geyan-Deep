@@ -51,13 +51,13 @@ function Students() {
   return (
     <Page title="Students" action={!!data?.length && buttons}>
       {!!data?.length && (
-        <div className="card mb-2 grid gap-3 p-4 sm:grid-cols-[2fr_1fr_1fr]">
-          <Search label="Search name, ID or phone" value={search} onChange={setSearch} />
-          <select aria-label="Batch" className="field" value={batch} onChange={(e) => pick(e.target.value)}>
+        <div className="card mb-2 grid grid-cols-2 gap-2 p-3 sm:gap-3 sm:p-4 lg:grid-cols-[2fr_1fr_1fr]">
+          <div className="col-span-2 lg:col-span-1"><Search label="Search name, ID or phone" value={search} onChange={setSearch} /></div>
+          <select aria-label="Batch" className="field max-sm:px-2" value={batch} onChange={(e) => pick(e.target.value)}>
             <option value="">All batches</option>
             {batches.data?.map((b) => <option key={b._id} value={b._id}>{batchLabel(b)}</option>)}
           </select>
-          <select aria-label="Sort by" className="field" value={sort} onChange={(e) => setSort(e.target.value)}>
+          <select aria-label="Sort by" className="field max-sm:px-2" value={sort} onChange={(e) => setSort(e.target.value)}>
             {Object.entries(SORTS).map(([key, [label]]) => <option key={key} value={key}>Sort: {label}</option>)}
           </select>
         </div>
@@ -66,7 +66,7 @@ function Students() {
         <Empty title="No students yet"><p>Each student gets an ID and PIN for the exam website.</p><div className="flex flex-wrap justify-center gap-2">{buttons}</div></Empty>
       ) : (
         <>
-          <div className="my-3 flex flex-wrap items-center gap-2">
+          <div className="my-3 flex flex-wrap items-center gap-2 max-sm:[&>button]:grow max-sm:[&>button]:px-2">
             <p className="grow" role="status">{shown.length} {shown.length === 1 ? 'student' : 'students'}</p>
             <Quiet icon="message" disabled={!shown.length || (!!batch && !chosen)} onClick={() => setOpen('notice')}>{term ? `Message matching guardians (${shown.length})` : `Message ${chosen ? batchLabel(chosen) : 'all'} guardians`}</Quiet>
             <Quiet
@@ -106,7 +106,7 @@ function Students() {
               <ul className="divide-y divide-line">
                 {shown.map((s) => (
                   <li key={s._id}>
-                    <Link href={`/students/${s._id}`} className="grid grid-cols-[3rem_1fr_auto] items-center gap-x-3 px-4 py-3 hover:bg-mist focus-visible:-outline-offset-4 lg:grid-cols-[3rem_2fr_1.5fr_8rem_8rem]">
+                    <Link href={`/students/${s._id}`} className="grid grid-cols-[2.5rem_1fr_auto] items-center gap-x-2 px-3 py-3 hover:bg-mist focus-visible:-outline-offset-4 sm:gap-x-3 sm:px-4 lg:grid-cols-[3rem_2fr_1.5fr_8rem_8rem]">
                       <span className="text-muted tabular-nums">{s.code}</span>
                       <span className="min-w-0 font-semibold">{s.name}<span className="block font-normal text-muted lg:hidden">{batchLabel(s.batch)}</span></span>
                       <span className="hidden lg:block">{batchLabel(s.batch)}</span>

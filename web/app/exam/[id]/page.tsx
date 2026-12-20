@@ -7,12 +7,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { bn, countdown, dateTime } from '@/lib/bn';
 import { LoginForm } from '@/lib/login';
+import { complete, MatchFields, MatchReview, sections, singleChoice, titles, type Answer, type Question } from '@/lib/questions';
 import { Chip, Failed, Icon, Loading, Share } from '@/lib/ui';
 
-type Answer = { question: string; choice: number | null; text: string; marks?: number | null };
-type Question = { _id: string; type: 'mcq' | 'written'; text: string; options: string[]; marks: number; correct?: number | null };
 type Exam = {
   _id: string; title: string; instructions: string; startsAt: string; endsAt: string; durationMinutes: number;
+  shortLimit?: number; writtenLimit?: number;
   questionCount: number; total: number; negativeMarks: number; now: string; access: 'ok' | 'guest' | 'login' | 'denied'; name: string | null;
   attempt: { deadline: string; submittedAt: string | null; score?: number; graded?: boolean; answers: Answer[] } | null;
   questions: Question[] | null;
@@ -39,9 +39,9 @@ function Title({ exam }: { exam: Exam }) {
   return (
     <header>
       <Link href="/dashboard" className="mb-6 inline-flex"><Brand /></Link>
-      <div className="rounded-2xl bg-plum p-5 text-white sm:p-7">
-        <h1 className="text-3xl leading-tight font-bold text-balance">{exam.title}</h1>
-        <dl className="mt-5 grid grid-cols-3 gap-3 border-t border-white/20 pt-4">
+      <div className="rounded-2xl bg-plum p-4 text-white sm:p-7">
+        <h1 className="text-2xl leading-tight font-bold text-balance sm:text-3xl">{exam.title}</h1>
+        <dl className="mt-5 grid grid-cols-[1fr_1fr_auto] gap-2 border-t border-white/20 pt-4 sm:grid-cols-3 sm:gap-3">
           <div><dt className="text-base text-mist">প্রশ্ন</dt><dd className="text-xl font-semibold">{bn(exam.questionCount)}টি</dd></div>
           <div><dt className="text-base text-mist">পূর্ণমান</dt><dd className="text-xl font-semibold">{bn(exam.total)}</dd></div>
           <div><dt className="text-base text-mist">সময়</dt><dd className="text-xl font-semibold">{bn(exam.durationMinutes)} মিনিট</dd></div>
@@ -132,6 +132,8 @@ function Cover({ exam, onStart, reload }: { exam: Exam; onStart: (e: Exam) => vo
               <li className="font-semibold">পরীক্ষা বন্ধ হবে {dateTime(exam.endsAt)}। এরপর আর উত্তর দেওয়া যাবে না।</li>
               <li>পরীক্ষা একবারই দেওয়া যাবে।</li>
               <li>উত্তর নিজে থেকেই সংরক্ষণ হয়। সময় শেষ হলে খাতা নিজেই জমা হবে।</li>
+              {!!exam.shortLimit && <li>সংক্ষিপ্ত প্রশ্ন থেকে যেকোনো {bn(exam.shortLimit)}টির উত্তর দিন।</li>}
+              {!!exam.writtenLimit && <li>বর্ণনামূলক প্রশ্ন থেকে যেকোনো {bn(exam.writtenLimit)}টির উত্তর দিন।</li>}
               {exam.negativeMarks > 0 && <li><strong>বহুনির্বাচনী প্রশ্নের প্রতিটি ভুল উত্তরে {bn(exam.negativeMarks)} নম্বর কাটা যাবে।</strong> না জানলে খালি রাখুন।</li>}
             </ul>
             {error && <p role="alert" className="error">{error}</p>}
@@ -170,7 +172,7 @@ function Paper({ exam, questions, onDone }: { exam: Exam; questions: Question[];
   const latest = useRef(answers);
   latest.current = answers;
 
-  const body = () => ({ answers: Object.values(latest.current).map(({ question, choice, text }) => ({ question, choice, text })) });
+  const body = () => ({ answers: Object.values(latest.current).map(({ question, choice, text, matches }) => ({ question, choice, text, matches })) });
 
   const submit = useCallback(async () => {
     if (submitting.current) return;
@@ -248,35 +250,37 @@ function Paper({ exam, questions, onDone }: { exam: Exam; questions: Question[];
     });
   }
 
-  const isAnswered = (q: Question) => (q.type === 'mcq' ? answers[q._id]?.choice != null : !!answers[q._id]?.text.trim());
+  const { rule, optional, required } = sections(exam, questions, answers);
+  const isAnswered = (q: Question) => complete(q, answers[q._id]);
   const answered = questions.filter(isAnswered).length;
-  const blank = questions.filter((q) => !isAnswered(q));
+  const blank = questions.filter((q) => !isAnswered(q) && !optional(q));
   const seconds = Math.max(0, Math.ceil(left / 1000));
   const warning = timeUp ? 'সময় শেষ, খাতা জমা হচ্ছে' : seconds <= 60 ? '১ মিনিটের কম সময় বাকি' : seconds <= 300 && exam.durationMinutes > 5 ? '৫ মিনিটের কম সময় বাকি' : '';
   const share = Math.min(1, Math.max(0, left / (exam.durationMinutes * 60_000)));
 
   return (
     <main className="mx-auto max-w-3xl px-4 pb-16 sm:px-8">
-      <div className="sticky top-0 z-10 -mx-4 rounded-b-2xl border border-line bg-white px-4 pt-3 pb-4 shadow-card">
+      <div className="exam-timer sticky top-0 z-10 -mx-4 rounded-b-2xl border border-line bg-white px-3 pt-2 pb-3 shadow-card sm:px-4 sm:pt-3 sm:pb-4">
         <div className="flex items-center justify-between gap-2">
-          <p className={`text-2xl font-bold tabular-nums ${seconds <= 60 ? 'text-lamp' : warning ? 'text-amber' : ''}`} role="timer">
+          <p className={`shrink-0 text-2xl font-bold whitespace-nowrap tabular-nums ${seconds <= 60 ? 'text-lamp' : warning ? 'text-amber' : ''}`} role="timer">
             <span className="sr-only">বাকি সময় </span>
             {bn(Math.floor(seconds / 60))}:{bn(String(seconds % 60).padStart(2, '0'))}
           </p>
           <p role="status" className={`grow text-base ${saved === 'failed' ? 'font-semibold text-lamp' : ''}`}>
             {saved === 'failed' ? 'সংরক্ষণ হয়নি, আবার চেষ্টা চলছে' : saved === 'saving' ? 'সংরক্ষণ হচ্ছে…' : answered ? 'উত্তর সংরক্ষিত' : 'বাকি সময়'}
           </p>
-          <button type="button" className="btn px-3 text-base" aria-expanded={listing} aria-controls="question-list" onClick={() => setListing(!listing)}>
-            <Icon name={listing ? 'close' : 'list'} /> <span><span className="sr-only">প্রশ্ন তালিকা, উত্তর দিয়েছেন </span>{bn(answered)}/{bn(questions.length)}</span>
+          <button type="button" className="btn shrink-0 px-2 text-base whitespace-nowrap sm:px-3" aria-expanded={listing} aria-controls="question-list" onClick={() => setListing(!listing)}>
+            <Icon name={listing ? 'close' : 'list'} /> <span><span className="sr-only">প্রশ্ন তালিকা, উত্তর দিয়েছেন </span>{bn(answered)}/{bn(required)}</span>
           </button>
         </div>
         <p role="alert" className={warning ? `text-base font-semibold ${seconds <= 60 ? 'text-lamp' : 'text-amber'}` : 'sr-only'}>{warning}</p>
         <div className="wick mt-3" aria-hidden><div style={{ width: `${share * 100}%` }} /></div>
         <div id="question-list" hidden={!listing} className="max-h-[52dvh] overflow-y-auto px-2 pt-4">
-          <Numbers questions={questions} shown={questions} isAnswered={isAnswered} flags={flags} goTo={goTo} />
+          <Numbers questions={questions} shown={questions} optional={optional} isAnswered={isAnswered} flags={flags} goTo={goTo} />
           <p className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-base">
             <span className="flex items-center gap-2"><span className="size-4 rounded bg-leaf" /> উত্তর দিয়েছেন</span>
             <span className="flex items-center gap-2"><span className="size-4 rounded border border-[#8fa39c]" /> বাকি</span>
+            {questions.some(optional) && <span className="text-muted">ধূসর · ঐচ্ছিক</span>}
             <span className="flex items-center gap-1 text-amber"><Icon name="flag" className="size-4" /> আবার দেখবেন</span>
           </p>
           <button type="button" className="btn btn-main mt-3 w-full" disabled={busy} onClick={() => { setListing(false); setChecking(true); }}>খাতা জমা দিন</button>
@@ -288,54 +292,69 @@ function Paper({ exam, questions, onDone }: { exam: Exam; questions: Question[];
       {exam.instructions && <p className="mt-2 whitespace-pre-wrap">{exam.instructions}</p>}
 
       <ol className="my-5 space-y-5">
-        {questions.map((q, i) => (
-          <li key={q._id} id={q._id} tabIndex={-1} className="question outline-offset-4">
-            <fieldset disabled={timeUp || busy}>
-              <legend className="flex w-full gap-3 text-xl leading-snug font-semibold">
-                <span className="shrink-0">{bn(i + 1)}.</span>
-                <span className="grow whitespace-pre-wrap">{q.text}</span>
-                <span className="text-base font-normal whitespace-nowrap">নম্বর {bn(q.marks)}</span>
-              </legend>
-              {q.type === 'mcq' ? (
-                <div className="mt-4 space-y-2">
-                  {q.options.map((option, n) => (
-                    <label key={n} className="flex items-center gap-3 rounded-xl border border-line px-4 py-3 hover:border-navy has-checked:border-leaf has-checked:bg-mist">
-                      <input
-                        type="radio" name={q._id} className="size-5 shrink-0 accent-leaf"
-                        checked={answers[q._id]?.choice === n} onChange={() => change(q._id, { choice: n })}
-                      />
-                      <span className="whitespace-pre-wrap">{option}</span>
-                    </label>
-                  ))}
-                </div>
-              ) : (
-                <textarea
-                  className="field mt-4 min-h-40" placeholder="এখানে উত্তর লিখুন…" aria-label={`প্রশ্ন ${bn(i + 1)} এর উত্তর`} maxLength={20000} spellCheck={false}
-                  value={answers[q._id]?.text ?? ''} onChange={(e) => change(q._id, { text: e.target.value })}
-                />
-              )}
-              <div className="mt-2 -ml-2.5 flex flex-wrap items-center gap-x-2">
-                <button type="button" aria-pressed={flags.includes(q._id)} className="btn-quiet aria-pressed:bg-[#fbefd9] aria-pressed:text-[#6f470d]" onClick={() => toggleFlag(q._id)}>
-                  <Icon name="flag" /> {flags.includes(q._id) ? 'আবার দেখবেন' : 'পরে আবার দেখব'}
-                </button>
-                {q.type === 'mcq' && answers[q._id]?.choice != null && (
-                  <button type="button" className="btn-quiet" onClick={() => change(q._id, { choice: null })}><Icon name="close" /> উত্তর মুছুন</button>
+        {questions.map((q, i) => {
+          const section = rule(q);
+          return (
+            <li key={q._id} id={q._id} tabIndex={-1} className="question outline-offset-4">
+              <p className="mb-2 text-base font-semibold text-navy">
+                {titles[q.type]}{section && ` · ${bn(section.size)}টি থেকে যেকোনো ${bn(section.limit)}টি · দিয়েছেন ${bn(section.count)}টি`}
+              </p>
+              <fieldset disabled={timeUp || busy}>
+                <legend className="flex w-full gap-3 text-xl leading-snug font-semibold">
+                  <span className="shrink-0">{bn(i + 1)}.</span>
+                  <span className="grow whitespace-pre-wrap">{q.text}</span>
+                  <span className="text-base font-normal whitespace-nowrap">নম্বর {bn(q.marks)}</span>
+                </legend>
+                {q.markSplit && <p className="mt-2 text-base text-muted">অংশভিত্তিক নম্বর · {bn(q.markSplit)}</p>}
+                {optional(q) ? (
+                  <p className="mt-3 rounded-xl bg-mist p-3 text-base">এই অংশের নির্ধারিত সংখ্যক উত্তর দিয়েছেন। এটি লিখতে চাইলে এই অংশের অন্য একটি উত্তর মুছুন।</p>
+                ) : singleChoice(q) ? (
+                  <div className="mt-4 space-y-2">
+                    {q.options.map((option, n) => (
+                      <label key={n} className="flex items-center gap-3 rounded-xl border border-line px-4 py-3 hover:border-navy has-checked:border-leaf has-checked:bg-mist">
+                        <input
+                          type="radio" name={q._id} className="size-5 shrink-0 accent-leaf"
+                          checked={answers[q._id]?.choice === n} onChange={() => change(q._id, { choice: n })}
+                        />
+                        <span className="whitespace-pre-wrap">{option}</span>
+                      </label>
+                    ))}
+                  </div>
+                ) : q.type === 'matching' ? (
+                  <MatchFields q={q} answer={answers[q._id]} onChange={(matches) => change(q._id, { matches })} />
+                ) : q.type === 'blank' ? (
+                  <input className="field mt-4" maxLength={500} autoComplete="off" spellCheck={false}
+                    aria-label={`প্রশ্ন ${bn(i + 1)} এর শূন্যস্থান`} placeholder="শূন্যস্থানের উত্তর লিখুন"
+                    value={answers[q._id]?.text ?? ''} onChange={(e) => change(q._id, { text: e.target.value })} />
+                ) : (
+                  <textarea
+                    className={`field mt-4 ${q.type === 'short' ? 'min-h-24' : 'min-h-44'}`} placeholder="এখানে উত্তর লিখুন…" aria-label={`প্রশ্ন ${bn(i + 1)} এর উত্তর`} maxLength={20000} spellCheck={false}
+                    value={answers[q._id]?.text ?? ''} onChange={(e) => change(q._id, { text: e.target.value })}
+                  />
                 )}
-                {q.type === 'written' && !!answers[q._id]?.text.trim() && <span className="px-2.5 text-base">{bn(answers[q._id].text.trim().split(/\s+/).length)} শব্দ</span>}
-              </div>
-            </fieldset>
-          </li>
-        ))}
+                <div className="mt-2 -ml-2.5 flex flex-wrap items-center gap-x-2">
+                  <button type="button" aria-pressed={flags.includes(q._id)} className="btn-quiet aria-pressed:bg-[#fbefd9] aria-pressed:text-[#6f470d]" onClick={() => toggleFlag(q._id)}>
+                    <Icon name="flag" /> {flags.includes(q._id) ? 'আবার দেখবেন' : 'পরে আবার দেখব'}
+                  </button>
+                  {singleChoice(q) && answers[q._id]?.choice != null && (
+                    <button type="button" className="btn-quiet" onClick={() => change(q._id, { choice: null })}><Icon name="close" /> উত্তর মুছুন</button>
+                  )}
+                  {(q.type === 'written' || q.type === 'short') && !!answers[q._id]?.text.trim() && <span className="px-2.5 text-base">{bn(answers[q._id].text.trim().split(/\s+/).length)} শব্দ</span>}
+                </div>
+              </fieldset>
+            </li>
+          );
+        })}
       </ol>
 
       <button className="btn btn-leaf w-full text-xl" disabled={busy} onClick={() => setChecking(true)}>{busy ? 'জমা হচ্ছে…' : 'খাতা জমা দিন'}</button>
 
       {checking && !busy && (
         <SubmitBox onClose={() => setChecking(false)} onSubmit={() => { setChecking(false); submit(); }}>
-          {!blank.length && !flags.length && <p>সব প্রশ্নের উত্তর দিয়েছেন।</p>}
+          {!blank.length && !flags.length && <p>নির্ধারিত সব প্রশ্নের উত্তর দিয়েছেন।</p>}
           {!!blank.length && (
             <>
-              <p className="mb-2 font-semibold">{bn(blank.length)}টি প্রশ্নের উত্তর দেননি</p>
+              <p className="mb-2 font-semibold">আরও {bn(required - answered)}টি প্রশ্নের উত্তর বাকি</p>
               <Numbers questions={questions} shown={blank} isAnswered={isAnswered} flags={flags} goTo={goTo} />
             </>
           )}
@@ -353,7 +372,8 @@ function Paper({ exam, questions, onDone }: { exam: Exam; questions: Question[];
 }
 
 /** Numbered buttons that jump to a question. */
-function Numbers({ questions, shown, isAnswered, flags, goTo }: {
+function Numbers({ questions, shown, isAnswered, optional, flags, goTo }: {
+  optional?: (q: Question) => boolean;
   questions: Question[]; shown: Question[]; isAnswered: (q: Question) => boolean; flags: string[]; goTo: (id: string) => void;
 }) {
   return (
@@ -365,8 +385,8 @@ function Numbers({ questions, shown, isAnswered, flags, goTo }: {
           <li key={q._id}>
             <button
               type="button" onClick={() => goTo(q._id)}
-              aria-label={`প্রশ্ন ${bn(number)}, ${isAnswered(q) ? 'উত্তর দিয়েছেন' : 'বাকি'}${flagged ? ', আবার দেখবেন' : ''}`}
-              className={`relative flex min-h-11 w-full items-center justify-center rounded-md border font-semibold ${isAnswered(q) ? 'border-leaf bg-leaf text-white' : 'border-[#8fa39c] bg-white'}`}
+              aria-label={`প্রশ্ন ${bn(number)}, ${isAnswered(q) ? 'উত্তর দিয়েছেন' : optional?.(q) ? 'ঐচ্ছিক' : 'বাকি'}${flagged ? ', আবার দেখবেন' : ''}`}
+              className={`relative flex min-h-11 w-full items-center justify-center rounded-md border font-semibold ${isAnswered(q) ? 'border-leaf bg-leaf text-white' : optional?.(q) ? 'border-line bg-line text-muted' : 'border-[#8fa39c] bg-white'}`}
             >
               {bn(number)}
               {flagged && <span className="absolute -top-1.5 -right-1.5 rounded-full border border-amber bg-[#fbefd9] p-0.5 text-amber"><Icon name="flag" className="size-3" /></span>}
@@ -404,12 +424,15 @@ function Result({ exam, reload }: { exam: Exam; reload: () => void }) {
   }, [exam, reload]);
   const [wrongOnly, setWrongOnly] = useState(false);
   const attempt = exam.attempt!;
+  const answers = Object.fromEntries(attempt.answers.map((a) => [a.question, a]));
+  const { optional } = sections(exam, exam.questions ?? [], answers);
   const rows = exam.questions?.map((q, i) => {
-    const a = attempt.answers.find((x) => x.question === q._id);
-    const blank = q.type === 'mcq' ? a?.choice == null : !a?.text.trim();
-    return { q, a, number: i + 1, blank, wrong: q.type === 'mcq' && !blank && a?.choice !== q.correct };
+    const a = answers[q._id];
+    const blank = q.type === 'matching' ? !a?.matches?.some((n) => n >= 0) : !optional(q) && !complete(q, a);
+    const auto = q.type !== 'written' && q.type !== 'short';
+    return { q, a, number: i + 1, blank, auto, wrong: auto && !blank && a?.marks !== q.marks };
   });
-  const mcq = rows?.filter((r) => r.q.type === 'mcq') ?? [];
+  const objective = rows?.filter((r) => r.auto) ?? [];
   const missed = rows?.filter((r) => r.wrong || r.blank) ?? [];
 
   return (
@@ -425,11 +448,11 @@ function Result({ exam, reload }: { exam: Exam; reload: () => void }) {
         ) : (
           <p className="mt-1 text-xl font-semibold">লিখিত উত্তর দেখা হলে এখানে নম্বর দেখতে পাবেন।</p>
         )}
-        {!!mcq.length && (
+        {!!objective.length && (
           <p className="mt-4 flex flex-wrap gap-2">
-            <Chip tone="leaf">সঠিক {bn(mcq.filter((r) => !r.wrong && !r.blank).length)}</Chip>
-            <Chip tone="lamp">ভুল {bn(mcq.filter((r) => r.wrong).length)}</Chip>
-            <Chip>উত্তর দেননি {bn(mcq.filter((r) => r.blank).length)}</Chip>
+            <Chip tone="leaf">সঠিক {bn(objective.filter((r) => !r.wrong && !r.blank).length)}</Chip>
+            <Chip tone="lamp">ভুল বা আংশিক {bn(objective.filter((r) => r.wrong).length)}</Chip>
+            <Chip>উত্তর দেননি {bn(objective.filter((r) => r.blank).length)}</Chip>
           </p>
         )}
         {!exam.questions && <p className="mt-3">সঠিক উত্তর দেখা যাবে {dateTime(exam.endsAt)} এর পর।</p>}
@@ -445,12 +468,13 @@ function Result({ exam, reload }: { exam: Exam; reload: () => void }) {
           <ol className="mt-5 space-y-5">
             {(wrongOnly ? missed : rows).map(({ q, a, number, blank }) => (
               <li key={q._id} className="question">
+                <p className="mb-2 text-base font-semibold text-navy">{titles[q.type]} {q.markSplit && `· ${bn(q.markSplit)}`}</p>
                 <p className="flex gap-3 font-semibold">
                   <span className="shrink-0">{bn(number)}.</span>
                   <span className="grow whitespace-pre-wrap">{q.text}</span>
-                  <span className="font-normal whitespace-nowrap">{a?.marks == null ? 'দেখা হয়নি' : `${bn(a.marks)} / ${bn(q.marks)}`}</span>
+                  <span className="font-normal whitespace-nowrap">{optional(q) ? 'ঐচ্ছিক' : a?.marks == null ? 'দেখা হয়নি' : `${bn(a.marks)} / ${bn(q.marks)}`}</span>
                 </p>
-                {q.type === 'mcq' ? (
+                {singleChoice(q) ? (
                   <ul className="mt-3 space-y-2">
                     {q.options.map((option, n) => {
                       const right = n === q.correct;
@@ -464,8 +488,15 @@ function Result({ exam, reload }: { exam: Exam; reload: () => void }) {
                       );
                     })}
                   </ul>
-                ) : !blank && <p className="mt-2 rounded-md bg-mist p-4 whitespace-pre-wrap">{a!.text}</p>}
-                {blank && <p className="mt-2 text-base">উত্তর দেননি</p>}
+                ) : q.type === 'matching' ? (
+                  <MatchReview q={q} answer={a} />
+                ) : q.type === 'blank' ? (
+                  <div className="mt-2">
+                    {!blank && <p>আপনার উত্তর · {a.text}</p>}
+                    <p className="font-semibold text-leaf">সঠিক উত্তর · {q.accepted?.join(' / ')}</p>
+                  </div>
+                ) : !blank && !optional(q) && <p className="mt-2 rounded-md bg-mist p-4 whitespace-pre-wrap">{a.text}</p>}
+                {blank && q.type !== 'matching' && <p className="mt-2 text-base">উত্তর দেননি</p>}
               </li>
             ))}
           </ol>

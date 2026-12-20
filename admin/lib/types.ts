@@ -10,11 +10,15 @@ export type StudentListed = Student & Attended;
 export type Login = Ref & { code: number; guardianPhone: string; pin: string };
 export type Status = 'present' | 'late' | 'absent';
 export type Session = { _id: string; batch: BatchRef; date: string; time: string; topic: string; marked: number; absent: number };
-export type Question = { _id?: string; type: 'mcq' | 'written'; text: string; options: string[]; correct: number | null; marks: number };
+export type Question = {
+  _id?: string; type: 'mcq' | 'blank' | 'truefalse' | 'matching' | 'short' | 'written';
+  text: string; options: string[]; correct: number | null; marks: number;
+  accepted?: string[]; prompts?: string[]; matchKey?: number[]; markSplit?: string;
+};
 export type Exam = {
   _id: string; title: string; instructions: string; batches: string[]; openLink: boolean;
   startsAt: string; endsAt: string; durationMinutes: number; negativeMarks?: number; shuffle?: boolean;
-  questions: Question[]; started: boolean;
+  questions: Question[]; started: boolean; shortLimit?: number; writtenLimit?: number;
 };
 export type ExamRow = Omit<Exam, 'batches' | 'questions' | 'started'> & {
   batches: BatchRef[]; questionCount: number; total: number; submitted: number; toMark: number;

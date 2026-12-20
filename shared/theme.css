@@ -16,13 +16,16 @@
 }
 
 @layer base {
-  html { color-scheme: light; scroll-padding-block: 1rem; }
+  html { color-scheme: light; scroll-padding-block: 1rem; -webkit-text-size-adjust: 100%; }
   body { @apply bg-[#f5f9f8] text-ink antialiased; overflow-wrap: anywhere; }
   button:enabled, summary, select, label:has(input:is([type='radio'],[type='checkbox']):enabled) { cursor: pointer; }
   button, a, input, select, textarea, summary { transition: background-color .16s, color .16s, border-color .16s, box-shadow .16s; }
   :focus-visible { outline: 3px solid var(--color-flame); outline-offset: 2px; }
   :disabled { cursor: not-allowed; }
   label, fieldset, select, input, textarea { min-width: 0; }
+  input:is([type='checkbox'], [type='radio']) { flex-shrink: 0; }
+  input:is([type='date'], [type='time'], [type='datetime-local']) { max-width: 100%; }
+  input::-webkit-date-and-time-value { text-align: left; }
   dialog { overscroll-behavior: contain; }
   html:has(dialog[open]) { overflow: hidden; }
   ::selection { background: #bde7da; color: var(--color-ink); }
@@ -47,7 +50,7 @@
     background: radial-gradient(ellipse at 10% 72%, #def4eb 0, transparent 56%),
                 radial-gradient(ellipse at 95% 8%, #fff5dc 0, transparent 46%), #f8fbf6;
   }
-  .signin { @apply w-full rounded-[1.65rem] border border-white bg-white p-6 shadow-float sm:p-10; }
+  .signin { @apply min-w-0 w-full rounded-[1.65rem] border border-white bg-white p-5 shadow-float sm:p-10; }
   .signin .field { @apply min-h-14 rounded-xl; }
   .signin .btn-main { @apply min-h-14 text-xl shadow-md shadow-navy/15; }
 }

@@ -1,12 +1,15 @@
 @import 'tailwindcss';
 @import '../../shared/theme.css';
 
-html { scroll-padding-bottom: 11rem; }
+html { scroll-padding-bottom: calc(9rem + env(safe-area-inset-bottom)); }
 @layer components {
-  .dialog { @apply m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-3xl bg-white p-5 text-ink shadow-float backdrop:bg-ink/50 backdrop:backdrop-blur-xs sm:p-7; }
+  .dialog { @apply m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] overflow-y-auto rounded-3xl bg-white p-4 text-ink shadow-float backdrop:bg-ink/50 backdrop:backdrop-blur-xs sm:p-7; }
+  .dialog-actions { @apply flex flex-wrap justify-end gap-2; }
   .toast { @apply pointer-events-auto flex items-center gap-2 rounded-md bg-ink px-4 py-3 font-medium text-white shadow-lg; animation: rise 0.2s ease-out; }
   /* Stays in view while working down a long list, above the phone menu. */
-  .savebar { @apply sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-10 mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-white p-3 shadow-lg md:bottom-4; }
+  .savebar { @apply sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-10 mt-4 flex items-center gap-2 rounded-2xl border border-line bg-white p-2 shadow-lg sm:flex-wrap sm:gap-3 sm:p-3 md:bottom-4; }
+  .savebar > button { @apply shrink-0 px-3 sm:px-4; }
+  .savebar > p { @apply text-sm leading-tight sm:text-base; }
 }
 @keyframes rise { from { opacity: 0; transform: translateY(-8px); } }
 
@@ -15,14 +18,31 @@ html { scroll-padding-bottom: 11rem; }
   .panel > li > a:focus-visible { outline-offset: -4px; }
   .btn-quiet.text-lamp { @apply hover:bg-[#ffeff0]; }
   .metrics { @apply grid grid-cols-2 gap-3 lg:grid-cols-4; }
-  .metrics > div { @apply rounded-2xl border border-line bg-white p-4 shadow-card sm:p-5; }
+  .metrics > div { @apply min-w-0 rounded-2xl border border-line bg-white p-3 shadow-card sm:p-5; }
   .metrics dt { @apply mb-1 font-medium text-muted; }
   .metrics dd { @apply text-xl font-bold; }
   .metrics dd a { @apply text-base; }
   .records { @apply grid gap-4; }
-  .records > li { @apply rounded-2xl border border-line bg-white px-5 pt-5 pb-2 shadow-card; }
+  .records > li { @apply min-w-0 rounded-2xl border border-line bg-white px-4 pt-4 pb-2 shadow-card sm:px-5 sm:pt-5; }
   .records > li > div:last-child { @apply mt-4 ml-0 border-t border-line pt-2; }
+}
+@media (width < 40rem) {
+  .records > li > div:last-child { @apply grid grid-cols-2 gap-1; }
+  .records > li > div:last-child > .btn-quiet { @apply px-1 text-sm; }
+  .dialog-actions > button { @apply grow px-2; }
+}
+@media (width < 40rem) and (height > 31.25rem) {
+  .dialog { scroll-padding-bottom: 5rem; }
+  .dialog-actions { @apply sticky -bottom-4 z-10 -mx-4 -mb-4 border-t border-line bg-white px-4 py-3; }
+}
+@media (width >= 48rem) {
+  html { scroll-padding-bottom: 7rem; }
 }
 @media (max-height: 500px) {
   .savebar { position: static; }
+  html { scroll-padding-bottom: 5rem; }
+  nav[aria-label="Main"] > a { min-height: 2.75rem; }
+}
+@media (width < 48rem) and (height <= 500px) and (pointer: coarse) {
+  body:has(:is(input:not([type=checkbox],[type=radio]), textarea):focus) nav[aria-label="Main"] { display: none; }
 }
