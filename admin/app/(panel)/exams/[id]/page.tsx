@@ -5,9 +5,9 @@ import { Suspense, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { toLocalInput } from '@/lib/dates';
 import { Icon } from '@/lib/icons';
-import { ask, Dialog, toast, useUnsaved } from '@/lib/overlays';
+import { ask, toast, useUnsaved } from '@/lib/overlays';
 import { blank, isEmpty, kinds, labels, QuestionFields, sampleLayout, type Row } from '@/lib/question-fields';
-import { parseQuestions } from '@/lib/paste';
+import { ImportQuestions, PromptButtons } from '@/lib/import-questions';
 import { batchLabel } from '@/lib/batch';
 import { BatchDialog } from '@/lib/batch-form';
 import type { Batch, Exam, Question } from '@/lib/types';
@@ -75,7 +75,7 @@ function Editor({ exam }: { exam: Draft }) {
     exam.questions.length ? exam.questions.map((q) => ({ ...q, key: q._id ?? crypto.randomUUID() })) : [blank('mcq')]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [pasting, setPasting] = useState(false);
+  const [pasting, setPasting] = useState<'text' | 'json' | null>(null);
   const [opens, setOpens] = useState(toLocalInput(exam.startsAt));
   const [closes, setCloses] = useState(toLocalInput(exam.endsAt));
   const [changed, setChanged] = useState(false);
@@ -100,7 +100,7 @@ function Editor({ exam }: { exam: Draft }) {
     setQuestions(change);
     setChanged(true);
   };
-  const patch = (key: string, change: Partial<Row>) => update((all) => all.map((q) => (q.key === key ? { ...q, ...change } : q)));
+  const patch = (key: string, change: Partial<Row>) => update((all) => all.map((q) => (q.key === key ? { ...q, ...change, emptySlot: false } : q)));
   const move = (at: number, by: 1 | -1) => update((all) => {
     const next = [...all];
     [next[at], next[at + by]] = [next[at + by], next[at]];
@@ -123,7 +123,7 @@ function Editor({ exam }: { exam: Draft }) {
       shuffle: form.has('shuffle'),
       shortLimit: sections[0].limit,
       writtenLimit: sections[1].limit,
-      questions: questions.map(({ key, ...q }) => q),
+      questions: questions.map(({ key, emptySlot, ...q }) => q),
     };
     setBusy(true);
     setError('');
@@ -216,7 +216,7 @@ function Editor({ exam }: { exam: Draft }) {
 
         <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xl font-bold">Questions</h2>
-          {!exam.started && <button type="button" className="btn px-2.5 sm:order-last sm:px-4" onClick={() => setPasting(true)}><Icon name="paste" /> Paste questions</button>}
+          {!exam.started && <button type="button" className="btn px-2.5 sm:order-last sm:px-4" onClick={() => setPasting('text')}><Icon name="paste" /> Paste questions</button>}
           {questions.length > 1 && (
             <select aria-label="Jump to question" className="field sm:max-w-56" value="" onChange={(e) => {
               const target = document.getElementById(e.target.value);
@@ -228,6 +228,7 @@ function Editor({ exam }: { exam: Draft }) {
             </select>
           )}
         </div>
+        {!exam.started && <PromptButtons onPaste={() => setPasting('json')} />}
         {untouched && !exam.started && (
           <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-navy/20 bg-mist p-4">
             <div className="grow basis-64">
@@ -268,7 +269,7 @@ function Editor({ exam }: { exam: Draft }) {
                   <select aria-label={`Question ${i + 1} type`} className="field clear-both mb-3 sm:max-w-64" value={q.type}
                     onChange={(e) => {
                       const next = blank(e.target.value as Question['type']);
-                      const change = () => update((all) => all.with(i, { ...next, text: q.text || next.text, key: q.key, _id: q._id }));
+                      const change = () => update((all) => all.with(i, { ...next, emptySlot: !q.text.trim(), text: q.text || next.text, key: q.key, _id: q._id }));
                       if (q.correct != null || q.accepted?.some(Boolean) || q.prompts?.some(Boolean) || q.markSplit ||
                           (q.type !== 'truefalse' && q.options.some(Boolean))) {
                         ask({ title: 'Change question type?', body: 'The question text will stay. Choices, answer keys and marks will reset.', action: 'Change type', run: change });
@@ -364,53 +365,16 @@ function Editor({ exam }: { exam: Draft }) {
         await batches.reload();
       }} />}
       {pasting && (
-        <PasteQuestions
-          onClose={() => setPasting(false)}
-          onAdd={(added) => update((all) => [...all.filter((q) => !isEmpty(q)), ...added.map((q) => ({ ...q, key: crypto.randomUUID() }))])}
+        <ImportQuestions
+          initialMode={pasting} current={questions} onClose={() => setPasting(null)}
+          onAdd={(rows, incomingLimits) => {
+            const first = rows.find((q) => !questions.includes(q));
+            update(() => rows);
+            setLimits((prev) => ({ ...prev, ...incomingLimits }));
+            if (first) requestAnimationFrame(() => document.getElementById(first.key)?.scrollIntoView({ block: 'start' }));
+          }}
         />
       )}
     </Page>
-  );
-}
-
-const EXAMPLE = `1. He ___ to school every day.
-a) go
-b) goes
-Answer: b
-
-২. সঠিক বানান কোনটি?
-ক) দীপ  খ) দিপ
-উত্তর: ক
-
-3. Write five sentences about your school.`;
-
-function PasteQuestions({ onAdd, onClose }: { onAdd: (questions: Question[]) => void; onClose: () => void }) {
-  const [text, setText] = useState('');
-  const found = parseQuestions(text);
-  const noAnswer = found.filter((q) => q.type === 'mcq' && q.correct === null).length;
-  return (
-    <Dialog title="Paste questions" wide onClose={onClose}>
-      <Field label="Copy them from Word or anywhere, and paste here">
-        <textarea className="field" rows={10} spellCheck={false} placeholder={EXAMPLE} value={text} onChange={(e) => setText(e.target.value)} />
-      </Field>
-      <p className="mt-2 text-sm">Number each question. Start options with a) b) c) or ক) খ) গ). Add “Answer: b” or “উত্তর: খ” if you have it. Questions without choices start as descriptive answers. You can change their type in the editor.</p>
-      <p role="status" className="mt-3 font-semibold">
-        {!!found.length && `Found ${found.filter((q) => q.type === 'mcq').length} multiple choice and ${found.filter((q) => q.type === 'written').length} written.`}
-        {!!noAnswer && <span className="text-amber"> {noAnswer} still need the correct option chosen.</span>}
-      </p>
-      <div className="mt-5 flex justify-end gap-2">
-        <button type="button" className="btn" onClick={onClose}>Cancel</button>
-        <button
-          type="button" className="btn btn-main" disabled={!found.length}
-          onClick={() => {
-            onAdd(found);
-            toast(`${found.length} questions added. Check them before saving`);
-            onClose();
-          }}
-        >
-          Add {found.length || ''} questions
-        </button>
-      </div>
-    </Dialog>
   );
 }

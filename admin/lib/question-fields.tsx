@@ -9,11 +9,11 @@ export const labels = {
   matching: 'Matching', short: 'Short answer', written: 'Descriptive answer',
 };
 export const kinds = Object.keys(labels) as Question['type'][];
-export type Row = Question & { key: string };
+export type Row = Question & { key: string; emptySlot?: boolean };
 
 export function blank(type: Question['type']): Row {
   const marks = { mcq: 1, blank: 1, truefalse: 1, matching: 8, short: 3, written: 8 };
-  const row: Row = { key: crypto.randomUUID(), type, text: '', options: [], correct: null, marks: marks[type] };
+  const row: Row = { key: crypto.randomUUID(), emptySlot: true, type, text: '', options: [], correct: null, marks: marks[type] };
   if (type === 'mcq') row.options = ['', '', '', ''];
   if (type === 'truefalse') row.options = ['শুদ্ধ', 'অশুদ্ধ'];
   if (type === 'matching') {
