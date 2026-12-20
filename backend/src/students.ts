@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Post, Put,
+  BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, NotFoundException, Param, Post, Put,
 } from '@nestjs/common';
 import { InjectModel, ParseObjectIdPipe } from '@nestjs/mongoose';
 import { Transform, Type } from 'class-transformer';
@@ -7,7 +7,8 @@ import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsMongoId, IsNotEmpty, IsString, Matches, MaxLength, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { Model, Types } from 'mongoose';
-import { hashPin, newPin } from './auth.js';
+import { hashPin, limitedLogin, newPin, validAdminPassword } from './auth.js';
+import { encryptPin, pinExportEnabled, readPin } from './pin-export.js';
 import { ExamsService } from './exams.service.js';
 import { Attempt, Batch, Exam, Session, Student } from './schemas.js';
 import { totalMarks } from './grading.js';
@@ -38,6 +39,11 @@ class RowDto {
   @IsString() @MaxLength(300) guardianPhone: string;
   @IsString() @MaxLength(300) guardianName: string;
   @IsString() @MaxLength(300) phone: string;
+}
+
+class PinExportDto {
+  @IsString() @MaxLength(200) password: string;
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(1000) @IsMongoId({ each: true }) ids: string[];
 }
 
 class BulkDto {
@@ -157,11 +163,22 @@ export class StudentsController {
     return student;
   }
 
-  /** PINs are stored hashed, so a forgotten one is replaced, never shown again. */
+  @Post('export-pins')
+  @Header('Cache-Control', 'private, no-store')
+  async exportPins(@Body() dto: PinExportDto) {
+    const ok = await limitedLogin('pin-export', 'Too many tries. Wait 5 minutes and try again.',
+      async () => validAdminPassword(dto.password));
+    if (!ok) throw new ForbiddenException('Incorrect admin password.');
+    if (!pinExportEnabled) throw new BadRequestException('Set PIN_EXPORT_KEY on the backend to a separate 64-character hex key, then restart it.');
+    const students = await this.students.find({ _id: { $in: dto.ids } }).select('_id pinHash encryptedPin').lean();
+    return Object.fromEntries(students.map(s => [String(s._id), readPin(s.encryptedPin, s.pinHash)]));
+  }
+
   @Post(':id/pin')
   async resetPin(@Param('id', ParseObjectIdPipe) id: Types.ObjectId) {
     const pin = newPin();
-    const student = await this.students.findByIdAndUpdate(id, { pinHash: await hashPin(pin) }).lean();
+    const pinHash = await hashPin(pin);
+    const student = await this.students.findByIdAndUpdate(id, { pinHash, encryptedPin: encryptPin(pin, pinHash) }).lean();
     if (!student) throw new NotFoundException('Student not found');
     return { _id: student._id, name: student.name, code: student.code, guardianPhone: student.guardianPhone, pin };
   }
@@ -181,6 +198,7 @@ export class StudentsController {
     const created = await this.students.insertMany(rows.map(({ name, phone, guardianName, guardianPhone }, i) => ({
       name, phone, guardianName, guardianPhone,
       batch: new Types.ObjectId(batch), code: (last?.code ?? 1000) + 1 + i, pinHash: hashes[i],
+      encryptedPin: encryptPin(pins[i], hashes[i]),
     })));
     return created.map((s, i) => ({ _id: s._id, name: s.name, code: s.code, guardianPhone: s.guardianPhone, pin: pins[i] }));
   }

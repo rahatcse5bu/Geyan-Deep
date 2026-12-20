@@ -21,7 +21,7 @@ function client() {
       const [pair] = c.split(';');
       cookies.set(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1));
     }
-    return { status: res.status, body: await res.json() };
+    return { status: res.status, body: await res.json(), cache: res.headers.get('cache-control') };
   };
 }
 
@@ -44,6 +44,7 @@ before(async () => {
   mongo = await MongoMemoryServer.create();
   Object.assign(process.env, {
     MONGO_URL: mongo.getUri('test'), JWT_SECRET: 'x'.repeat(32), ADMIN_EMAIL: 'admin@test.local', ADMIN_PASSWORD: 'test-password',
+    PIN_EXPORT_KEY: 'ab'.repeat(32),
   });
   // Exercise the same default HTTP handler that Vercel loads.
   const { default: handler, getApp } = await import('../dist/app.js');
@@ -189,6 +190,38 @@ test('attendance is saved, reported, and protects its batch from deletion', asyn
   assert.equal((await admin('DELETE', `/batches/${batchA._id}`)).status, 409);
 });
 
+const exportPins = (ids, password = 'test-password', send = admin) => send('POST', '/students/export-pins', { ids, password });
+
+test('PIN exports require admin reauthentication, respect filters and never leak into normal student responses', async () => {
+  for (const send of [client(), await login(rina)]) {
+    assert.equal((await exportPins([rina._id], 'test-password', send)).status, 401);
+  }
+  assert.equal((await exportPins([rina._id], 'incorrect')).status, 403);
+  assert.equal((await exportPins([])).status, 400);
+  const response = await exportPins([rina._id]);
+  assert.equal(response.cache, 'private, no-store');
+  assert.deepEqual(response.body, { [rina._id]: rina.pin });
+  for (const path of ['/students', `/students/${rina._id}`]) {
+    assert.doesNotMatch(JSON.stringify(await ok(admin('GET', path))), /"(pin|pinHash|encryptedPin)":/);
+  }
+});
+
+test('older or damaged PIN records export as unavailable and their logins still work', async () => {
+  const students = app.get('StudentModel');
+  const record = await students.findById(rina._id).select('+encryptedPin').lean();
+  assert.equal(Buffer.from(record.encryptedPin, 'base64').length, 34);
+  for (const encryptedPin of [null, Buffer.alloc(34).toString('base64')]) {
+    await students.updateOne({ _id: rina._id }, { encryptedPin });
+    assert.deepEqual(await ok(exportPins([rina._id])), { [rina._id]: null });
+    await login(rina);
+  }
+  await students.updateOne({ _id: rina._id }, { encryptedPin: record.encryptedPin });
+  const { encryptPin, readPin } = await import('../dist/pin-export.js');
+  const encrypted = encryptPin('001234', 'original');
+  assert.equal(readPin(encrypted, 'original'), '001234');
+  assert.equal(readPin(encrypted, 'changed'), null);
+});
+
 test('a list of students is added whole or not at all, and each login works', async () => {
   const row = (name, guardianPhone) => ({ name, guardianPhone, guardianName: '', phone: '' });
   const add = (...students) => admin('POST', '/students/bulk', { batch: batchB._id, students });
@@ -205,6 +238,7 @@ test('a list of students is added whole or not at all, and each login works', as
   assert.equal((await ok(admin('GET', '/students'))).length, before);
   const added = await ok(add(row('Asha', '01711111111'), row('Bina', '01811111111')));
   assert.equal(added[1].code, added[0].code + 1);
+  assert.deepEqual(await ok(exportPins(added.map(s => s._id))), Object.fromEntries(added.map(s => [s._id, s.pin])));
   for (const s of added) await login(s);
 });
 
@@ -259,6 +293,7 @@ test('negative marking cuts wrong answers only, and shuffled questions keep thei
 
 test('repeated wrong PINs are blocked, and a reset PIN replaces the old one', async () => {
   const { pin } = await ok(admin('POST', `/students/${rina._id}/pin`));
+  assert.deepEqual(await ok(exportPins([rina._id])), { [rina._id]: pin });
   if (pin !== rina.pin) assert.equal((await client()('POST', '/portal/login', { code: rina.code, pin: rina.pin })).status, 401);
   await login({ code: rina.code, pin });
   const wrong = karim.pin === '000000' ? '000001' : '000000';

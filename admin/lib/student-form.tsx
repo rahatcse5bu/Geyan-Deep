@@ -104,7 +104,7 @@ export function PasteStudents({ batch, onClose, onSaved }: { batch?: string; onC
 
 const loginLetter = (l: Login): Letter => ({ id: `login:${l._id}:${l.pin}`, name: l.name, phone: l.guardianPhone, text: loginMessage(l, l.pin) });
 
-/** New PINs, for one student or a whole class. They exist only here, so the box stays until Done is pressed. */
+/** New PINs, for one student or a whole class. Keep the dialog open until Done is pressed. */
 export function LoginDetails({ logins, onClose }: { logins: Login[]; onClose: () => void }) {
   const [only] = logins;
   const many = logins.length > 1;
@@ -122,7 +122,7 @@ export function LoginDetails({ logins, onClose }: { logins: Login[]; onClose: ()
           <dt>PIN</dt><dd className="font-bold">{only.pin}</dd>
         </dl>
       )}
-      <p className="my-4">Send or save the {many ? 'PINs' : 'PIN'} now. {many ? 'They are' : 'It is'} not shown again, but you can make a new one for a student any time.</p>
+      <p className="my-4">Save the login details or send them privately to {many ? 'each guardian' : 'the guardian'}. You can issue a new PIN from the student profile.</p>
       <div className="flex flex-wrap justify-end gap-2">
         {many ? (
           <>

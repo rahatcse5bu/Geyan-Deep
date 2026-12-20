@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { TDocumentDefinitions } from 'pdfmake/interfaces';
 import { Icon } from './icons';
 
-type Report = {
+export type Report = {
   title: string;
   subtitle: string;
   summary: string;
@@ -67,6 +67,19 @@ function documentFor(report: Report): TDocumentDefinitions {
   };
 }
 
+export async function downloadPdf(report: Report) {
+  // Load the PDF engine and the two local font files only when exporting.
+  const { default: pdf } = await import('pdfmake/build/pdfmake');
+  pdf.setFonts({
+    Hind: {
+      normal: `${window.location.origin}/fonts/HindSiliguri-Regular.ttf`,
+      bold: `${window.location.origin}/fonts/HindSiliguri-SemiBold.ttf`,
+    },
+  });
+  const name = clean(`${report.title} - ${report.subtitle}`).replace(/[\\/:*?"<>|]/g, ' ').slice(0, 80);
+  await pdf.createPdf(documentFor(report)).download(`${name}.pdf`);
+}
+
 export function PdfButton({ getReport, disabled, label = 'Download PDF' }: {
   getReport: () => Report;
   disabled?: boolean;
@@ -79,17 +92,7 @@ export function PdfButton({ getReport, disabled, label = 'Download PDF' }: {
     setBusy(true);
     setFailed(false);
     try {
-      const report = getReport();
-      // Load the PDF engine and the two local font files only when exporting.
-      const { default: pdf } = await import('pdfmake/build/pdfmake');
-      pdf.setFonts({
-        Hind: {
-          normal: `${window.location.origin}/fonts/HindSiliguri-Regular.ttf`,
-          bold: `${window.location.origin}/fonts/HindSiliguri-SemiBold.ttf`,
-        },
-      });
-      const name = clean(`${report.title} - ${report.subtitle}`).replace(/[\\/:*?"<>|]/g, ' ').slice(0, 80);
-      await pdf.createPdf(documentFor(report)).download(`${name}.pdf`);
+      await downloadPdf(getReport());
     } catch {
       setFailed(true);
     } finally {

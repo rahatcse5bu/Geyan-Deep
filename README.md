@@ -27,4 +27,11 @@ The admin email and password are `ADMIN_EMAIL` and `ADMIN_PASSWORD` in that file
 4. Build `admin` with `NEXT_PUBLIC_WEB_URL` set to the student site's address. Exam links and WhatsApp messages use it.
 
 Steps 3 and 4 are read when building, so rebuild after changing them. Both sites need HTTPS, or logins will not stick.
-# Geyan-Deep
+
+## Private student PDFs
+
+Set `PIN_EXPORT_KEY` on the backend before issuing PINs. Generate a separate key with `openssl rand -hex 32` and keep it stable across deployments. Store it in the backend environment only. Without this key, student login still works and PIN exports are disabled.
+
+In **Students**, filter the list, choose **PDF with PINs** and confirm the admin password. Keep the file private. The regular list PDF and CSV omit PINs.
+
+Each new or reset PIN gets an encrypted copy for export. Earlier records and copies encrypted with a different key show **Unavailable**. To issue a replacement, open the student profile and choose **New PIN**. This invalidates the previous PIN, so send the new one privately to the guardian.

@@ -24,6 +24,7 @@ export class Student {
   @Prop({ required: true }) guardianPhone: string;
   @Prop({ type: Types.ObjectId, ref: 'Batch', required: true, index: true }) batch: Types.ObjectId;
   @Prop({ required: true, select: false }) pinHash: string;
+  @Prop({ type: String, select: false }) encryptedPin?: string | null;
 }
 
 export const STATUSES = ['present', 'late', 'absent'] as const;

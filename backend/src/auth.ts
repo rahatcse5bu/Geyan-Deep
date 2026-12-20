@@ -26,6 +26,7 @@ export async function checkPin(pin: string, stored: string) {
 
 const sha = (value: string) => createHash('sha256').update(value).digest();
 const sameText = (a: string, b: string) => timingSafeEqual(sha(a), sha(b));
+export const validAdminPassword = (password: string) => sameText(password, env.adminPassword);
 
 // shortcut: failures are counted in memory per account, use a shared store if the backend ever runs as several processes
 const failures = new Map<string, { count: number; until: number }>();
@@ -99,7 +100,7 @@ export class AdminAuthController {
   async login(@Body() dto: AdminLoginDto, @Res({ passthrough: true }) res: Response) {
     const ok = await limitedLogin('admin', 'Too many tries. Wait 5 minutes and try again.', async () => {
       const email = sameText(dto.email.trim().toLowerCase(), env.adminEmail);
-      return sameText(dto.password, env.adminPassword) && email;
+      return validAdminPassword(dto.password) && email;
     });
     if (!ok) throw new UnauthorizedException('Wrong email or password');
     this.auth.signIn(res, 'admin', 'admin', 'admin', 7);

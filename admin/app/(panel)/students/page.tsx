@@ -4,14 +4,15 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { downloadCsv } from '@/lib/csv';
-import { PdfButton } from '@/lib/pdf';
+import { api } from '@/lib/api';
+import { downloadPdf, PdfButton, type Report } from '@/lib/pdf';
 import { ascii } from '@/lib/paste';
 import { Icon } from '@/lib/icons';
 import { Notice } from '@/lib/notice';
 import { LoginDetails, PasteStudents, showPhone, StudentForm } from '@/lib/student-form';
 import { batchLabel } from '@/lib/batch';
 import type { Batch, Login, StudentListed } from '@/lib/types';
-import { Empty, Loading, Page, Quiet, Search, Share, useApi } from '@/lib/ui';
+import { Empty, Field, FormDialog, Loading, Page, Quiet, Search, Share, useApi } from '@/lib/ui';
 
 const rate = (s: StudentListed) => (s.marked ? s.attended / s.marked : 2);
 const SORTS: Record<string, [string, (a: StudentListed, b: StudentListed) => number]> = {
@@ -26,7 +27,7 @@ function Students() {
   const [batch, setBatch] = useState(useSearchParams().get('batch') ?? '');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState('code');
-  const [open, setOpen] = useState<'add' | 'paste' | 'notice' | null>(null);
+  const [open, setOpen] = useState<'add' | 'paste' | 'notice' | 'pins' | null>(null);
   const [logins, setLogins] = useState<Login[] | null>(null);
 
   const term = ascii(search.trim().toLowerCase());
@@ -41,6 +42,29 @@ function Students() {
       <button className="btn btn-main" onClick={() => setOpen('add')}><Icon name="plus" /> Add student</button>
     </>
   );
+
+  function report(students: StudentListed[], pins?: Pins): Report {
+    const unavailable = pins && students.some(s => !pins[s._id]);
+    return {
+      title: pins ? 'Student list with PINs (confidential)' : 'Student list',
+      subtitle: chosen ? batchLabel(chosen) : 'All batches',
+      summary: `${students.length} of ${data!.length} students   •   Sorted by ${SORTS[sort][0]}${term ? '   •   Filtered' : ''}`
+        + (unavailable ? '\nUnavailable means there is no printable PIN. Use New PIN on the student profile to issue a replacement.' : ''),
+      landscape: true,
+      columns: pins ? [
+        ['ID', 35], ['PIN', 48], ['Student', 120], ['Batch', 100], ['Guardian', 115],
+        ['Guardian phone', 96], ['Student phone', 94], ['Attendance', 72],
+      ] : [
+        ['ID', 40], ['Student', 143], ['Batch', 120], ['Guardian', 120],
+        ['Guardian phone', 98], ['Student phone', 98], ['Attendance', 74],
+      ],
+      rows: students.map((s) => [
+        s.code, ...(pins ? [pins[s._id] ?? 'Unavailable'] : []), s.name, batchLabel(s.batch),
+        s.guardianName, showPhone(s.guardianPhone), showPhone(s.phone),
+        s.marked ? `${s.attended}/${s.marked} (${Math.round(100 * s.attended / s.marked)}%)` : 'No classes',
+      ]),
+    };
+  }
 
   function pick(id: string) {
     setBatch(id);
@@ -78,23 +102,11 @@ function Students() {
             >
               Download CSV
             </Quiet>
-            <PdfButton
-              disabled={!shown.length}
-              getReport={() => ({
-                title: 'Student list',
-                subtitle: chosen ? batchLabel(chosen) : 'All batches',
-                summary: `${shown.length} of ${data!.length} students   •   Sorted by ${SORTS[sort][0]}${term ? '   •   Filtered' : ''}`,
-                landscape: true,
-                columns: [
-                  ['ID', 40], ['Student', 143], ['Batch', 120], ['Guardian', 120],
-                  ['Guardian phone', 98], ['Student phone', 98], ['Attendance', 74],
-                ],
-                rows: shown.map((s) => [
-                  s.code, s.name, batchLabel(s.batch), s.guardianName, showPhone(s.guardianPhone), showPhone(s.phone),
-                  s.marked ? `${s.attended}/${s.marked} (${Math.round(100 * s.attended / s.marked)}%)` : 'No classes',
-                ]),
-              })}
-            />
+            <PdfButton disabled={!shown.length} getReport={() => report(shown)} />
+            <Quiet icon="download" disabled={!shown.length} onClick={() => setOpen('pins')}>PDF with PINs</Quiet>
+            {open === 'pins' && (
+              <PinDownload students={shown} report={report} onClose={() => setOpen(null)} />
+            )}
           </div>
           {!shown.length ? (
             <Empty title="No students match"><button className="btn" onClick={() => { setSearch(''); pick(''); }}>Show all students</button></Empty>
@@ -125,6 +137,38 @@ function Students() {
       {open === 'notice' && <Notice batch={chosen} matches={term ? shown?.map((s) => s._id) : undefined} onClose={() => setOpen(null)} />}
       {logins && <LoginDetails logins={logins} onClose={() => setLogins(null)} />}
     </Page>
+  );
+}
+
+type Pins = Record<string, string | null>;
+
+function PinDownload({ students, report, onClose }: {
+  students: StudentListed[];
+  report: (students: StudentListed[], pins: Pins) => Report;
+  onClose: () => void;
+}) {
+  return (
+    <FormDialog
+      title="Download PDF with PINs" save="Download PDF" onClose={onClose}
+      onSave={async ({ password }) => {
+        const pins: Pins = {};
+        for (let i = 0; i < students.length; i += 1000) {
+          const ids = students.slice(i, i + 1000).map(s => s._id);
+          Object.assign(pins, await api<Pins>('/students/export-pins', 'POST', { ids, password }));
+        }
+        try {
+          await downloadPdf(report(students, pins));
+        } catch {
+          throw new Error('Could not create the PDF. Try again.');
+        }
+      }}
+    >
+      <p>This private file includes login details for {students.length} {students.length === 1 ? 'student' : 'students'}. Keep it with authorized staff.</p>
+      <p className="text-sm text-muted">Older PINs may show as unavailable. Downloading leaves all PINs unchanged.</p>
+      <Field label="Admin password">
+        <input className="field" type="password" name="password" autoComplete="current-password" required />
+      </Field>
+    </FormDialog>
   );
 }
 

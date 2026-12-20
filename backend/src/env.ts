@@ -14,6 +14,7 @@ export const env = {
   port: Number(process.env.PORT ?? 4100),
   mongoUrl: need('MONGO_URL'),
   jwtSecret: need('JWT_SECRET', 32),
+  pinExportKey: process.env.PIN_EXPORT_KEY ?? '',
   adminEmail: need('ADMIN_EMAIL').toLowerCase(),
   adminPassword: need('ADMIN_PASSWORD', 8),
   production: process.env.NODE_ENV === 'production',
