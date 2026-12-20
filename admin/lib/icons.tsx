@@ -1,5 +1,6 @@
 // Outline icons in one style (24px grid, 2px stroke), drawn from Lucide (ISC licence).
 const PATHS = {
+  chevron: 'm9 18 6-6-6-6',
   search: 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5',
   back: 'M20 12H4m7-7-7 7 7 7',
   today: 'M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z',

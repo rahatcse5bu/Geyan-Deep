@@ -20,16 +20,16 @@ Answer: b
 
 3. Write five sentences about your school.`;
 
-export function PromptButtons({ onPaste }: { onPaste: () => void }) {
+function PromptButtons({ onPaste }: { onPaste: () => void }) {
   return (
-    <section className="card mb-4 p-4 sm:p-5" aria-label="Import with AI">
+    <section className="mb-4 rounded-xl bg-mist/60 p-3" aria-label="Import with AI">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-lg font-bold">Copy an AI prompt</h3>
+        <h3 className="font-semibold">Choose a prompt</h3>
         <button type="button" className="btn-quiet" onClick={() => copy(questionPrompt('all'), 'Whole paper prompt copied')}>
           <Icon name="copy" /> Whole paper
         </button>
       </div>
-      <p className="mt-1 text-sm text-muted">Choose a format. Send the copied prompt to your AI with your question images and instructions.</p>
+      <p className="mt-1 text-sm text-muted">Send the prompt to your AI with your images and instructions.</p>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
         {kinds.map((type) => (
           <button type="button" key={type} aria-label={`Copy AI prompt for ${labels[type]}`}
@@ -40,17 +40,22 @@ export function PromptButtons({ onPaste }: { onPaste: () => void }) {
         ))}
       </div>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-        <p className="grow text-sm text-muted">Paste the AI response here to review it.</p>
         <button type="button" className="btn btn-main max-sm:w-full" onClick={onPaste}><Icon name="paste" /> Paste AI JSON</button>
       </div>
     </section>
   );
 }
 
-function Preview({ q, number }: { q: Question; number: number }) {
+export function Preview({ q, number, issue, edit }: {
+  q: Question; number: number; issue?: string; edit?: () => void;
+}) {
   return (
     <li className="space-y-1 p-3">
-      <p className="text-sm font-semibold text-navy">{number}. {labels[q.type]} · {q.markSplit && `${q.markSplit} = `}{q.marks} {q.marks === 1 ? 'mark' : 'marks'}</p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-navy">{number}. {labels[q.type]} · {q.markSplit && `${q.markSplit} = `}{Number.isFinite(q.marks) ? q.marks : '—'} {q.marks === 1 ? 'mark' : 'marks'}</p>
+        {edit && <button type="button" aria-label={`Edit question ${number}`} className="btn-quiet shrink-0" onClick={edit}><Icon name="edit" /> Edit</button>}
+      </div>
+      {issue && <p className="text-sm font-semibold text-lamp">{issue}</p>}
       <p className="font-medium whitespace-pre-wrap">{q.text}</p>
       {(q.type === 'mcq' || q.type === 'truefalse') && (
         <ol className="space-y-0.5">
@@ -89,6 +94,7 @@ export function ImportQuestions({ initialMode, current, onClose, onAdd }: {
   onClose: () => void;
   onAdd: (rows: Row[], limits: Partial<Record<'short' | 'written', number>>) => void;
 }) {
+  const [prompts, setPrompts] = useState(false);
   const [text, setText] = useState('');
   // JSON pasted into the original Word importer must never become a single written question.
   const json = initialMode === 'json' || /^(?:\{|\[\s*\{|```)/.test(text.trimStart()) || /"questions"\s*:/.test(text);
@@ -106,8 +112,19 @@ export function ImportQuestions({ initialMode, current, onClose, onAdd }: {
 
   return (
     <Dialog title={json ? 'Import AI questions' : 'Paste questions'} wide onClose={onClose}>
+      {initialMode === 'json' && (
+        <div className="mb-3">
+          <button className="btn mb-2 w-full" type="button" aria-expanded={prompts} onClick={() => setPrompts(!prompts)}>
+            <Icon name="copy" /> {prompts ? 'Hide AI prompts' : 'Copy an AI prompt'}
+          </button>
+          {prompts && <PromptButtons onPaste={() => {
+            setPrompts(false);
+            document.getElementById('import-text')?.focus();
+          }} />}
+        </div>
+      )}
       <Field label={json ? 'AI response (JSON)' : 'Paste questions from Word or an AI response'}>
-        <textarea className="field" rows={json ? 6 : 9} spellCheck={false}
+        <textarea id="import-text" className="field" rows={json ? 6 : 9} spellCheck={false}
           placeholder={json ? 'Paste the full JSON response here…' : EXAMPLE} value={text} onChange={(e) => setText(e.target.value)} />
       </Field>
       {!json && <p className="mt-2 text-sm text-muted">Number each question. Start options with a) b) c) or ক) খ) গ). Questions without choices start as descriptive answers.</p>}

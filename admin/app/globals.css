@@ -46,3 +46,19 @@ html { scroll-padding-bottom: calc(9rem + env(safe-area-inset-bottom)); }
 @media (width < 48rem) and (height <= 500px) and (pointer: coarse) {
   body:has(:is(input:not([type=checkbox],[type=radio]), textarea):focus) nav[aria-label="Main"] { display: none; }
 }
+
+/* Join the exam actions to the phone menu so content never peeks through a gap. */
+@media (width < 48rem) and (height > 500px) {
+  .exam-editor .savebar {
+    bottom: calc(4rem + env(safe-area-inset-bottom));
+    margin-inline: -0.75rem;
+    padding-inline: 0.75rem;
+    border-radius: 0;
+    border-width: 1px 0 0;
+    box-shadow: 0 -4px 12px #1337420b;
+  }
+  .exam-editor .savebar > button { padding-inline: 0.625rem; }
+  @media (width >= 375px) {
+    .exam-editor .savebar { margin-inline: -1rem; padding-inline: 1rem; }
+  }
+}

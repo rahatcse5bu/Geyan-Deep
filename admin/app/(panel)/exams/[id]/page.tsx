@@ -3,14 +3,16 @@
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
-import { toLocalInput } from '@/lib/dates';
+import { showTime, toLocalInput } from '@/lib/dates';
 import { Icon } from '@/lib/icons';
-import { ask, toast, useUnsaved } from '@/lib/overlays';
-import { blank, isEmpty, kinds, labels, QuestionFields, sampleLayout, type Row } from '@/lib/question-fields';
-import { ImportQuestions, PromptButtons } from '@/lib/import-questions';
+import { ask, Dialog, toast, useUnsaved } from '@/lib/overlays';
+import { blank, isEmpty, kinds, labels, sampleLayout, type Row } from '@/lib/question-fields';
+import { QuestionEditor } from '@/lib/question-editor';
+import { questionIssue, setupIssue } from '@/lib/exam-check';
+import { ImportQuestions, Preview } from '@/lib/import-questions';
 import { batchLabel } from '@/lib/batch';
 import { BatchDialog } from '@/lib/batch-form';
-import type { Batch, Exam, Question } from '@/lib/types';
+import type { Batch, Exam } from '@/lib/types';
 import { Field, Loading, Page, Quiet, useApi } from '@/lib/ui';
 
 type Draft = Omit<Exam, '_id'> & { _id?: string };
@@ -89,40 +91,72 @@ function Editor({ exam }: { exam: Draft }) {
   const total = questions.reduce((sum, q) => sum + (q.marks || 0), 0) -
     sections.reduce((sum, { rows, limit }) => sum + (limit ? (rows.length - limit) * (rows[0].marks || 0) : 0), 0);
   const unequal = sections.some((s) => s.unequal);
-  const untouched = questions.length === 1 && isEmpty(questions[0]) && questions[0].type === 'mcq' && questions[0].correct == null;
+  const [step, setStep] = useState(0);
+  const [index, setIndex] = useState(0);
+  const [adding, setAdding] = useState(false);
+  const [reviewed, setReviewed] = useState(false);
+  const [title, setTitle] = useState(exam.title);
+  const [instructions, setInstructions] = useState(exam.instructions);
+  const [duration, setDuration] = useState(String(exam.durationMinutes));
+  const [penalty, setPenalty] = useState(String(exam.negativeMarks ?? 0));
+  const [shuffle, setShuffle] = useState(!!exam.shuffle);
+  const current = questions[index];
+  const untouched = questions.length === 1 && current.emptySlot;
+  const setupError = setupIssue(title, opens, closes, duration, penalty) ||
+    (batches.error ? 'Reload the batch list.' : !batches.data ? 'Loading batches…' :
+      invalidBatch ? 'Remove the unavailable batch.' : assigned.length > 200 ? 'Choose up to 200 batches.' : '');
+  const issues = questions.map(questionIssue);
+  const incomplete = issues.filter(Boolean).length;
+  const ready = !setupError && !incomplete && !unequal;
+  const summary = unequal ? 'Check marks' : `${total} ${total === 1 ? 'mark' : 'marks'}`;
+  const count = `${questions.length} ${questions.length === 1 ? 'question' : 'questions'}`;
+  const audience = openLink ? 'Anyone with the link' : assigned.length ? 'Selected batches only' : 'Private · No student access';
+
+  function go(next: number, at = index) {
+    if (next === 2) setReviewed(true);
+    setError('');
+    setIndex(at);
+    setStep(next);
+    requestAnimationFrame(() => {
+      const target = document.getElementById('exam-step');
+      target?.focus({ preventScroll: true });
+      document.getElementById('exam-steps')?.scrollIntoView({ block: 'start' });
+    });
+  }
 
   function assign(id: string) {
-    setAssigned((ids) => ids.includes(id) ? ids : [...ids, id]);
+    setAssigned(ids => ids.includes(id) ? ids : [...ids, id]);
     setChanged(true);
   }
 
-  const update = (change: (all: Row[]) => Row[]) => {
-    setQuestions(change);
+  function update(rows: Row[]) {
+    setQuestions(rows);
     setChanged(true);
-  };
-  const patch = (key: string, change: Partial<Row>) => update((all) => all.map((q) => (q.key === key ? { ...q, ...change, emptySlot: false } : q)));
-  const move = (at: number, by: 1 | -1) => update((all) => {
-    const next = [...all];
-    [next[at], next[at + by]] = [next[at + by], next[at]];
-    return next;
-  });
+  }
 
-  async function save(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy || !batches.data || invalidBatch || unequal) return;
-    const form = new FormData(e.currentTarget);
+  function add(row: Row, duplicate = false) {
+    const at = duplicate ? index + 1 : untouched ? 0 : questions.length;
+    update(!duplicate && untouched ? [row] : questions.toSpliced(at, 0, row));
+    setAdding(false);
+    go(1, at);
+  }
+
+  function remove() {
+    const run = () => {
+      update(questions.toSpliced(index, 1));
+      go(1, Math.min(index, questions.length - 2));
+    };
+    if (isEmpty(current)) run();
+    else ask({ title: `Remove question ${index + 1}?`, body: current.text, action: 'Remove', danger: true, run });
+  }
+
+  async function save() {
+    if (busy || !ready || step !== 2) return;
     const body = {
-      title: form.get('title'),
-      instructions: form.get('instructions'),
-      batches: assigned,
-      openLink,
-      startsAt: new Date(opens).toISOString(),
-      endsAt: new Date(closes).toISOString(),
-      durationMinutes: Number(form.get('durationMinutes')),
-      negativeMarks: Number(form.get('negativeMarks')),
-      shuffle: form.has('shuffle'),
-      shortLimit: sections[0].limit,
-      writtenLimit: sections[1].limit,
+      title: title.trim(), instructions, batches: assigned, openLink,
+      startsAt: new Date(opens).toISOString(), endsAt: new Date(closes).toISOString(),
+      durationMinutes: Number(duration), negativeMarks: Number(penalty), shuffle,
+      shortLimit: sections[0].limit, writtenLimit: sections[1].limit,
       questions: questions.map(({ key, emptySlot, ...q }) => q),
     };
     setBusy(true);
@@ -135,243 +169,281 @@ function Editor({ exam }: { exam: Draft }) {
       router.push('/exams');
     } catch (err) {
       setError((err as Error).message);
+      requestAnimationFrame(() => document.getElementById('save-error')?.focus());
       setBusy(false);
     }
   }
 
   return (
     <Page title={exam._id ? 'Edit exam' : 'Create exam'}>
-      <form onSubmit={save} onChange={() => setChanged(true)} className="max-w-4xl">
+      <form className="exam-editor max-w-4xl" onSubmit={e => e.preventDefault()} noValidate onChange={e => { if (e.target instanceof HTMLElement && e.target.hasAttribute('name')) setChanged(true); }}>
+        <nav id="exam-steps" aria-label="Exam steps" className="card mb-4 grid grid-cols-3 gap-1 p-1">
+          {['Setup', 'Questions', 'Review'].map((name, n) => (
+            <button key={name} type="button" disabled={busy} onClick={() => go(n)}
+              aria-current={step === n ? 'step' : undefined}
+              className={`flex min-h-12 items-center justify-center gap-1.5 rounded-xl text-sm font-semibold sm:gap-2 sm:text-base ${
+                step === n ? 'bg-navy text-white' : 'text-muted hover:bg-mist'}`}>
+              <span aria-hidden className={`grid size-5 shrink-0 place-items-center rounded-full text-xs font-bold min-[375px]:size-6 sm:text-sm ${
+                step === n ? 'bg-white text-navy' : 'bg-mist text-navy'}`}>{n + 1}</span>
+              {name}
+            </button>
+          ))}
+        </nav>
+        <h2 className="sr-only" tabIndex={-1} id="exam-step">
+          {step === 0 ? 'Exam setup' : step === 1 ? `Question ${index + 1} of ${questions.length}` : 'Review exam'}
+        </h2>
         {exam.started && (
-          <p className="mb-5 rounded-md bg-[#fbefd9] px-4 py-3">
-            Students have started this exam. You can still fix wording, correct answers and negative marks, and everyone is re-marked when you save.
+          <p className="mb-4 rounded-xl bg-[#fbefd9] px-4 py-3 text-amber">
+            Students have started. You can fix wording, correct answers and negative marks. Saving updates everyone’s scores.
           </p>
         )}
-        <div className="card space-y-4 p-4 sm:p-6">
-          <h2 className="flex items-center gap-2 text-xl font-bold"><Icon name="exams" /> Exam details</h2>
-          <Field label="Title"><input name="title" className="field" placeholder="e.g. English grammar · Weekly test" defaultValue={exam.title} maxLength={200} required /></Field>
-          <Field label="Instructions (optional)"><textarea name="instructions" className="field" rows={2} defaultValue={exam.instructions} maxLength={5000} /></Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Opens"><input name="startsAt" type="datetime-local" className="field" value={opens} onChange={(e) => setOpens(e.target.value)} required /></Field>
-            <Field label="Closes" hint="Correct answers appear to students after this"><input name="endsAt" type="datetime-local" className="field" value={closes} onChange={(e) => setCloses(e.target.value)} required /></Field>
-            <Field label="Time limit, minutes"><input name="durationMinutes" type="number" min={1} max={600} className="field" defaultValue={exam.durationMinutes} required /></Field>
-            <Field label="Marks cut for a wrong answer" hint="0 for no negative marking. Multiple choice only">
-              <input name="negativeMarks" type="number" min={0} max={100} step={0.01} className="field" defaultValue={exam.negativeMarks ?? 0} required />
+        {step === 0 && <>
+          <section className="card space-y-4 p-4 sm:p-6">
+            <h2 className="flex items-center gap-2 text-xl font-bold"><Icon name="exams" /> Exam details</h2>
+            <Field label="Exam title">
+              <input name="title" className="field" placeholder="e.g. English grammar · Weekly test" value={title}
+                onChange={e => setTitle(e.target.value)} maxLength={200} required />
             </Field>
-          </div>
-          {opens && closes && opens >= closes && <p className="error" role="alert">Choose a closing time after the opening time.</p>}
-          <label className="flex min-h-11 items-center gap-2">
-            <input type="checkbox" name="shuffle" defaultChecked={exam.shuffle} disabled={exam.started} className="size-5 accent-navy" />
-            Show the questions in a different order to each student
-          </label>
-          {/* A disabled box is left out of the form, so its value is sent this way. */}
-          {exam.started && exam.shuffle && <input type="hidden" name="shuffle" value="on" />}
-        </div>
-
-        <section className="card mt-5 p-4 sm:p-6" aria-labelledby="assign-heading">
-          <h2 id="assign-heading" className="flex items-center gap-2 text-xl font-bold"><Icon name="batches" /> Assign batches</h2>
-          <p className="mt-1 text-sm text-muted">Students in the selected batches will see this exam when they log in.</p>
-          {batches.error && <div className="mt-3 flex flex-wrap items-center gap-2">
-            <p role="alert" className="text-lamp">Could not refresh the batch list.</p>
-            <Quiet icon="repeat" onClick={batches.reload}>Try again</Quiet>
-          </div>}
-          <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-            <select className="field min-w-0 flex-1" aria-label="Assign batch" value=""
-              disabled={!available?.length} onChange={(e) => assign(e.target.value)}>
-              <option value="" disabled>{batchPrompt}</option>
-              {available?.map((b) => (
-                <option value={b._id} key={b._id}>{batchLabel(b)} · {studentCount(b.studentCount)}</option>
-              ))}
-            </select>
-            <button className="btn" type="button" onClick={() => setAddingBatch(true)} disabled={!batches.data}><Icon name="plus" /> Add batch</button>
-          </div>
-          {batches.data && !!assigned.length && (
-            <ul className="mt-3 grid gap-2 sm:grid-cols-2" aria-label="Assigned batches">
-              {selected.map(({ id, batch: b }) => (
-                <li key={id} className="flex min-w-0 items-center justify-between gap-2 rounded-xl bg-mist pl-3 pr-1 py-1">
-                  {b ? <div className="min-w-0">
-                    <p className="font-semibold text-navy wrap-anywhere">{batchLabel(b)}</p>
-                    <p className="text-sm text-muted">{studentCount(b.studentCount)}</p>
-                  </div> : <p className="text-lamp">Batch unavailable. Remove it to continue.</p>}
-                  <button type="button" className="btn-quiet size-11 shrink-0" aria-label={`Remove ${b ? batchLabel(b) : 'unavailable batch'}`}
-                    onClick={() => { setAssigned(assigned.filter((other) => other !== id)); setChanged(true); }}>
-                    <Icon name="close" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="mt-4 border-t border-line pt-3">
-            <label className="flex min-h-11 items-center gap-2 font-semibold">
-              <input type="checkbox" name="openLink" checked={openLink} onChange={(e) => setOpenLink(e.target.checked)} className="size-5 accent-navy" />
-              Allow public access by link
-            </label>
-            <p role="status" className={`text-sm ${openLink ? 'text-amber' : 'text-muted'}`}>
-              {openLink ? 'Anyone with the link can take this exam, including people outside the selected batches.' :
-                assigned.length ? 'Only students in the selected batches can start this exam with their ID and PIN.' :
-                'This exam will stay private until you assign a batch or allow public access.'}
-            </p>
-          </div>
-        </section>
-
-        <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-xl font-bold">Questions</h2>
-          {!exam.started && <button type="button" className="btn px-2.5 sm:order-last sm:px-4" onClick={() => setPasting('text')}><Icon name="paste" /> Paste questions</button>}
-          {questions.length > 1 && (
-            <select aria-label="Jump to question" className="field sm:max-w-56" value="" onChange={(e) => {
-              const target = document.getElementById(e.target.value);
-              target?.scrollIntoView({ block: 'start' });
-              target?.querySelector('textarea')?.focus({ preventScroll: true });
-            }}>
-              <option disabled value="">Jump to question</option>
-              {questions.map((q, i) => <option key={q.key} value={q.key}>{i + 1}. {q.text.slice(0, 45) || 'Untitled'}</option>)}
-            </select>
-          )}
-        </div>
-        {!exam.started && <PromptButtons onPaste={() => setPasting('json')} />}
-        {untouched && !exam.started && (
-          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-navy/20 bg-mist p-4">
-            <div className="grow basis-64">
-              <h3 className="font-bold">Six-section paper · 90 marks</h3>
-              <p className="text-sm">10 MCQs, 5 blanks, 5 true or false, 4 matches, any 10 of 12 short answers and 4 of 6 descriptive answers.</p>
+            <div>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <label htmlFor="duration" className="font-semibold">Time limit (minutes)</label>
+                <input id="duration" name="durationMinutes" type="number" inputMode="numeric" min={1} max={600}
+                  className="field w-24" value={duration} onChange={e => setDuration(e.target.value)} required />
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {[15, 30, 45, 60].map(n => (
+                  <button key={n} type="button" className="btn px-1 text-sm aria-pressed:border-navy aria-pressed:bg-mist aria-pressed:text-navy"
+                    aria-pressed={+duration === n} onClick={() => { setDuration(String(n)); setChanged(true); }}>{n} min</button>
+                ))}
+              </div>
             </div>
-            <button type="button" className="btn" onClick={() => {
-              update(sampleLayout);
-              setLimits({ short: 10, written: 4 });
-            }}>Use blank template</button>
-          </div>
-        )}
-        {sections.some((s) => s.rows.length > 1) && (
-          <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2">
-            {sections.map(({ type, rows, limit, unequal }) => rows.length > 1 && (
-              <Field key={type} label={labels[type] + 's'} hint={limit && !unequal ? `${limit} × ${rows[0].marks} = ${limit * rows[0].marks} marks` : undefined}>
-                <select className="field" disabled={exam.started} value={limit} onChange={(e) => setLimits({ ...limits, [type]: Number(e.target.value) })}>
-                  <option value={0}>Answer all {rows.length}</option>
-                  {rows.slice(1).map((q, n) => <option key={q.key} value={n + 1}>Answer any {n + 1} of {rows.length}</option>)}
-                </select>
-                {unequal && <span role="alert" className="text-lamp">Give all questions in this section the same marks.</span>}
-              </Field>
-            ))}
-          </div>
-        )}
-        <ol className="space-y-4">
-          {questions.map((q, i) => (
-            <li key={q.key} id={q.key} className="card p-4 sm:p-6">
-              <fieldset>
-                <legend className={`float-left mb-3 font-bold ${!exam.started ? 'max-w-[calc(100%-5rem)]' : ''}`}>Question {i + 1} · {labels[q.type]}</legend>
-                {!exam.started && (
-                  <div className="float-right -mt-2.5 -mr-2.5 flex">
-                    <button type="button" className="btn-quiet px-3" aria-label={`Move question ${i + 1} up`} disabled={!i} onClick={() => move(i, -1)}><Icon name="up" /></button>
-                    <button type="button" className="btn-quiet px-3" aria-label={`Move question ${i + 1} down`} disabled={i === questions.length - 1} onClick={() => move(i, 1)}><Icon name="down" /></button>
-                  </div>
-                )}
-                {!exam.started && (
-                  <select aria-label={`Question ${i + 1} type`} className="field clear-both mb-3 sm:max-w-64" value={q.type}
-                    onChange={(e) => {
-                      const next = blank(e.target.value as Question['type']);
-                      const change = () => update((all) => all.with(i, { ...next, emptySlot: !q.text.trim(), text: q.text || next.text, key: q.key, _id: q._id }));
-                      if (q.correct != null || q.accepted?.some(Boolean) || q.prompts?.some(Boolean) || q.markSplit ||
-                          (q.type !== 'truefalse' && q.options.some(Boolean))) {
-                        ask({ title: 'Change question type?', body: 'The question text will stay. Choices, answer keys and marks will reset.', action: 'Change type', run: change });
-                      } else change();
-                    }}>
-                    {kinds.map((type) => <option key={type} value={type}>{labels[type]}</option>)}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Opens"><input name="startsAt" type="datetime-local" className="field" value={opens} onChange={e => setOpens(e.target.value)} required /></Field>
+              <Field label="Closes"><input name="endsAt" type="datetime-local" className="field" value={closes} onChange={e => setCloses(e.target.value)} required /></Field>
+            </div>
+            {opens && closes && opens >= closes ? <p className="error" role="alert">Choose a closing time after the opening time.</p> :
+              <p className="-mt-2 text-sm text-muted">Students see correct answers after the exam closes.</p>}
+            <details className="group border-t border-line pt-2" open={!!instructions || !!+penalty || shuffle || penalty === ''}>
+              <summary className="flex min-h-11 items-center justify-between gap-2 font-semibold text-navy">
+                Instructions &amp; marking <Icon name="chevron" className="size-5 rotate-90 group-open:-rotate-90" />
+              </summary>
+              <div className="mt-2 space-y-3">
+                <Field label="Instructions (optional)"><textarea name="instructions" className="field" rows={3} value={instructions} onChange={e => setInstructions(e.target.value)} maxLength={5000} /></Field>
+                <Field label="Marks deducted per wrong MCQ" hint="Use 0 for no deduction.">
+                  <input name="negativeMarks" type="number" inputMode="decimal" min={0} max={100} step={0.01} className="field" value={penalty} onChange={e => setPenalty(e.target.value)} required />
+                </Field>
+                <label className="flex min-h-11 items-center gap-2">
+                  <input type="checkbox" name="shuffle" checked={shuffle} onChange={e => setShuffle(e.target.checked)} disabled={exam.started} className="size-5 accent-navy" />
+                  Shuffle questions for each student
+                </label>
+              </div>
+            </details>
+          </section>
+          <section className="card mt-5 p-4 sm:p-6" aria-labelledby="assign-heading">
+            <h2 id="assign-heading" className="flex items-center gap-2 text-xl font-bold"><Icon name="batches" /> Assign batches</h2>
+            <p className="mt-1 text-sm text-muted">Students in the selected batches will see this exam when they log in.</p>
+            {batches.error && <div className="mt-3 flex flex-wrap items-center gap-2">
+              <p role="alert" className="text-lamp">Could not refresh the batch list.</p>
+              <Quiet icon="repeat" onClick={batches.reload}>Try again</Quiet>
+            </div>}
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+              <select className="field min-w-0 flex-1" aria-label="Assign batch" value=""
+                disabled={!available?.length} onChange={(e) => assign(e.target.value)}>
+                <option value="" disabled>{batchPrompt}</option>
+                {available?.map((b) => (
+                  <option value={b._id} key={b._id}>{batchLabel(b)} · {studentCount(b.studentCount)}</option>
+                ))}
+              </select>
+              <button className="btn" type="button" onClick={() => setAddingBatch(true)} disabled={!batches.data}><Icon name="plus" /> Add batch</button>
+            </div>
+            {batches.data && !!assigned.length && (
+              <ul className="mt-3 grid gap-2 sm:grid-cols-2" aria-label="Assigned batches">
+                {selected.map(({ id, batch: b }) => (
+                  <li key={id} className="flex min-w-0 items-center justify-between gap-2 rounded-xl bg-mist pl-3 pr-1 py-1">
+                    {b ? <div className="min-w-0">
+                      <p className="font-semibold text-navy wrap-anywhere">{batchLabel(b)}</p>
+                      <p className="text-sm text-muted">{studentCount(b.studentCount)}</p>
+                    </div> : <p className="text-lamp">Batch unavailable. Remove it to continue.</p>}
+                    <button type="button" className="btn-quiet size-11 shrink-0" aria-label={`Remove ${b ? batchLabel(b) : 'unavailable batch'}`}
+                      onClick={() => { setAssigned(assigned.filter((other) => other !== id)); setChanged(true); }}>
+                      <Icon name="close" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="mt-4 border-t border-line pt-3">
+              <label className="flex min-h-11 items-center gap-2 font-semibold">
+                <input type="checkbox" name="openLink" checked={openLink} onChange={(e) => setOpenLink(e.target.checked)} className="size-5 accent-navy" />
+                Allow public access by link
+              </label>
+              <p role="status" className={`text-sm ${openLink ? 'text-amber' : 'text-muted'}`}>
+                {openLink ? 'Anyone with the link can take this exam, including people outside the selected batches.' :
+                  assigned.length ? 'Only students in the selected batches can start this exam with their ID and PIN.' :
+                  'This exam will stay private until you assign a batch or allow public access.'}
+              </p>
+            </div>
+          </section>
+          {reviewed && setupError && <p className="error mt-3" role="alert">{setupError}</p>}
+        </>}
+
+        {step === 1 && <>
+          {!exam.started && (
+            <div className="mb-3 flex flex-wrap gap-2">
+              <button className="btn grow px-2" type="button" onClick={() => setPasting('text')}><Icon name="paste" /> Paste questions</button>
+              <button className="btn grow px-2" type="button" onClick={() => setPasting('json')}><Icon name="copy" /> AI import</button>
+            </div>
+          )}
+          {questions.length > 1 && (
+            <div className="mb-3 flex items-center gap-2">
+              <button type="button" aria-label="Previous question" className="btn size-11 shrink-0 px-1" disabled={!index} onClick={() => go(1, index - 1)}>
+                <Icon name="chevron" className="size-5 rotate-180" />
+              </button>
+              <select className="field truncate px-2 font-semibold" aria-label="Jump to question" value={index}
+                onChange={e => go(1, Number(e.target.value))}>
+                {questions.map((q, i) => (
+                  <option key={q.key} value={i}>
+                    {i === index ? `Question ${i + 1} of ${questions.length}` : `${i + 1}. ${q.text.slice(0, 42) || labels[q.type]}${issues[i] ? ' · Incomplete' : ''}`}
+                  </option>
+                ))}
+              </select>
+              <button type="button" aria-label="Next question" className="btn size-11 shrink-0 px-1" disabled={index === questions.length - 1} onClick={() => go(1, index + 1)}>
+                <Icon name="chevron" />
+              </button>
+            </div>
+          )}
+          <QuestionEditor key={current.key} q={current} index={index} count={questions.length} locked={exam.started}
+            issue={reviewed ? issues[index] : ''}
+            patch={change => update(questions.with(index, { ...current, ...change, emptySlot: false }))}
+            replace={row => update(questions.with(index, row))}
+            duplicate={() => add({ ...current, _id: undefined, key: crypto.randomUUID() }, true)}
+            move={by => {
+              update(questions.with(index, questions[index + by]).with(index + by, current));
+              go(1, index + by);
+            }}
+            remove={remove} />
+          {index < questions.length - 1 && (
+            <button className="btn mt-3 w-full" type="button" onClick={() => go(1, index + 1)}>
+              Continue to question {index + 2} <Icon name="chevron" />
+            </button>
+          )}
+          {!exam.started && index === questions.length - 1 && !issues[index] && questions.length < 300 && (
+            <button type="button" className="btn mt-3 w-full" onClick={() => add({ ...blank(current.type), marks: current.marks })}>
+              <Icon name="plus" /> Add another {current.type === 'mcq' ? 'MCQ' : labels[current.type].toLowerCase()}
+            </button>
+          )}
+          {untouched && !exam.started && (
+            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-navy/20 bg-mist p-4">
+              <div className="grow basis-64">
+                <h3 className="font-bold">Six-section paper · 90 marks</h3>
+                <p className="text-sm">10 MCQs, 5 blanks, 5 true or false, 4 matches, any 10 of 12 short answers and 4 of 6 descriptive answers.</p>
+              </div>
+              <button type="button" className="btn" onClick={() => {
+                update(sampleLayout());
+                setLimits({ short: 10, written: 4 });
+                go(1, 0);
+              }}>Use blank template</button>
+            </div>
+          )}
+        </>}
+
+        {step === 2 && <>
+          <section className="card p-4 sm:p-6">
+            <div className="flex items-center justify-between gap-2 [&>button]:shrink-0">
+              <h2 className="text-xl font-bold">{title.trim() || 'Untitled exam'}</h2>
+              <Quiet icon="edit" disabled={busy} onClick={() => go(0)}>Edit setup</Quiet>
+            </div>
+            <div className="my-3 grid grid-cols-3 divide-x divide-navy/20 rounded-xl bg-mist py-3 text-center">
+              {[[duration || '—', 'Minutes'], [questions.length, 'Questions'], [unequal ? '—' : total, 'Marks']].map(([value, label]) => (
+                <div key={label}><p className="text-xl font-bold text-navy">{value}</p><p className="text-sm text-muted">{label}</p></div>
+              ))}
+            </div>
+            <p className="flex items-start gap-2"><Icon name="sessions" /> {opens && showTime(opens)} – {closes && showTime(closes)}</p>
+            <p className="mt-2 flex items-start gap-2 font-semibold"><Icon name="students" /> {audience}</p>
+            {selected.length > 0 && <p className="ml-7 text-muted">{selected.map(s => s.batch ? batchLabel(s.batch) : 'Unavailable').join(', ')}</p>}
+            {!assigned.length && !openLink && <p className="mt-2 text-sm text-amber">Assign a batch or enable public access in Setup when you’re ready to share.</p>}
+            <p className="mt-3 text-sm text-muted">{shuffle ? 'Shuffled' : 'Fixed order'} · {+penalty ? `−${penalty} per wrong MCQ` : 'No negative marking'}</p>
+            {instructions && <p className="mt-3 whitespace-pre-wrap">{instructions}</p>}
+          </section>
+          {!ready && (
+            <div className="mt-4 rounded-xl border border-lamp/20 bg-[#fff0f1] p-3 text-lamp">
+              <h3 className="font-bold">Check before saving</h3>
+              {setupError && <button type="button" className="block min-h-11 text-left underline" onClick={() => go(0)}>{setupError} Edit setup</button>}
+              {!!incomplete && <button type="button" className="block min-h-11 text-left underline" onClick={() => go(1, issues.findIndex(Boolean))}>
+                {incomplete} incomplete {incomplete === 1 ? 'question' : 'questions'} · Fix question {issues.findIndex(Boolean) + 1}
+              </button>}
+              {unequal && <p>Use equal marks for optional questions or choose “Answer all” below.</p>}
+            </div>
+          )}
+          {sections.some(s => s.rows.length > 1) && (
+            <section id="answer-limits" className="card mt-4 grid gap-3 p-4 sm:grid-cols-2">
+              <h2 className="text-lg font-bold sm:col-span-2">How many should students answer?</h2>
+              {sections.map(({ type, rows, limit, unequal }) => rows.length > 1 && (
+                <Field key={type} label={labels[type] + 's'} hint={limit && !unequal ? `${limit} × ${rows[0].marks} = ${limit * rows[0].marks} marks` : undefined}>
+                  <select name={type + 'Limit'} className="field" disabled={exam.started || busy} value={limit} onChange={e => setLimits({ ...limits, [type]: Number(e.target.value) })}>
+                    <option value={0}>Answer all {rows.length}</option>
+                    {rows.slice(1).map((q, n) => <option key={q.key} value={n + 1}>Answer any {n + 1} of {rows.length}</option>)}
                   </select>
-                )}
-                <textarea
-                  className="field clear-both" rows={2} placeholder={q.type === 'blank' ? 'Use ___ for the missing word' : 'Type the question here'} aria-label={`Question ${i + 1} text`} required maxLength={5000}
-                  value={q.text} onChange={(e) => patch(q.key, { text: e.target.value })}
-                />
-                <QuestionFields q={q} locked={exam.started} patch={(fields) => patch(q.key, fields)} />
-                {q.type === 'mcq' && (
-                  <div className="mt-3 space-y-2">
-                    <p className={q.correct === null ? 'font-semibold text-amber' : ''}>{q.correct === null ? 'Select the correct option' : 'The selected option is correct'}</p>
-                    {q.options.map((option, n) => (
-                      <div key={n} className="-mx-2 flex items-center gap-1 sm:mx-0 sm:gap-2">
-                        <label className="flex size-11 shrink-0 items-center justify-center">
-                          <input
-                            type="radio" name={`correct-${q.key}`} className="size-5 accent-leaf" aria-label={`Option ${n + 1} is correct`}
-                            checked={q.correct === n} onChange={() => patch(q.key, { correct: n })} required
-                          />
-                        </label>
-                        <input
-                          className={`field ${q.correct === n ? 'border-leaf bg-mist' : ''}`} placeholder={`Option ${n + 1}`} aria-label={`Option ${n + 1}`} required maxLength={1000} value={option}
-                          onChange={(e) => patch(q.key, { options: q.options.map((o, x) => (x === n ? e.target.value : o)) })}
-                        />
-                        {!exam.started && q.options.length > 2 && (
-                          <button
-                            type="button" className="btn-quiet px-3" aria-label={`Remove option ${n + 1}`}
-                            onClick={() => patch(q.key, {
-                              options: q.options.filter((_, x) => x !== n),
-                              correct: q.correct === null || q.correct === n ? null : q.correct > n ? q.correct - 1 : q.correct,
-                            })}
-                          >
-                            <Icon name="close" />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <label className="mr-2 flex items-center gap-2">
-                    Marks
-                    <input
-                      type="number" min={0.25} max={1000} step={0.25} className="field w-24" required disabled={exam.started}
-                      value={Number.isNaN(q.marks) ? '' : q.marks} onChange={(e) => patch(q.key, { marks: e.target.valueAsNumber })}
-                    />
-                  </label>
-                  {!exam.started && (
-                    <>
-                      {q.type === 'mcq' && q.options.length < 8 && (
-                        <Quiet icon="plus" onClick={() => patch(q.key, { options: [...q.options, ''] })}>Add option</Quiet>
-                      )}
-                      <Quiet icon="copy" onClick={() => update((all) => all.toSpliced(i + 1, 0, { ...q, _id: undefined, key: crypto.randomUUID() }))}>Duplicate</Quiet>
-                      {questions.length > 1 && (
-                        <button type="button" className="btn-quiet text-lamp" onClick={() => {
-                          const remove = () => update((all) => all.filter((x) => x.key !== q.key));
-                          if (isEmpty(q)) remove();
-                          else ask({ title: `Remove question ${i + 1}?`, body: q.text, action: 'Remove', danger: true, run: remove });
-                        }}>
-                          <Icon name="trash" /> Remove
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-              </fieldset>
-            </li>
-          ))}
-        </ol>
-        {!exam.started && (
-          <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {kinds.map((type) => (
-              <button key={type} type="button" className="btn px-1 sm:px-3" onClick={() => {
-                const row = blank(type);
-                update((all) => untouched && type !== 'mcq' ? [row] : [...all, row]);
-                requestAnimationFrame(() => document.getElementById(row.key)?.scrollIntoView({ block: 'start' }));
-              }}><Icon name="plus" /> {labels[type]}</button>
-            ))}
+                  {unequal && <span className="text-lamp">Give these questions the same marks.</span>}
+                </Field>
+              ))}
+            </section>
+          )}
+          <div className="mt-5 mb-2 flex items-center justify-between gap-2">
+            <h2 className="text-lg font-bold">Questions &amp; answers</h2>
+            {!exam.started && <Quiet icon="plus" disabled={busy || questions.length >= 300} onClick={() => setAdding(true)}>Add</Quiet>}
           </div>
-        )}
-        {error && <p role="alert" className="error mt-5">{error}</p>}
+          <ol className="panel">
+            {questions.map((q, i) => (
+              <Preview key={q.key} q={q} number={i + 1} issue={issues[i]} edit={busy ? undefined : () => go(1, i)} />
+            ))}
+          </ol>
+          {error && <p id="save-error" tabIndex={-1} role="alert" className="error mt-5">{error}</p>}
+        </>}
+
         <div className="savebar">
-          <p className="grow font-medium" aria-live="polite">{questions.length} {questions.length === 1 ? 'question' : 'questions'}, {unequal ? 'Check section marks' : `${Number(total.toFixed(2))} ${total === 1 ? 'mark' : 'marks'}`}</p>
-          <button className="btn btn-main" disabled={busy || !batches.data || invalidBatch || unequal || !!(opens && closes && opens >= closes)}>{busy ? 'Saving…' : exam._id ? 'Save changes' : 'Create exam'}</button>
+          <p className="min-w-0 grow leading-tight" aria-live="polite">
+            {step === 0 ? <><strong>{duration || '—'} min</strong><span className="block text-muted">{openLink ? 'Public link' : assigned.length ? `${assigned.length} ${assigned.length === 1 ? 'batch' : 'batches'}` : 'Private'}</span></> :
+              <><strong>{count}</strong><span className="block text-muted">{summary}</span></>}
+          </p>
+          {step === 0 && <button type="button" className="btn btn-main" onClick={() => go(1)}>Continue to questions <Icon name="chevron" /></button>}
+          {step === 1 && <>
+            {!exam.started && <button type="button" className="btn" aria-label="Add question" disabled={questions.length >= 300} onClick={() => setAdding(true)}>
+              <Icon name="plus" /> Add<span className="-ml-1 hidden sm:inline"> question</span>
+            </button>}
+            <button type="button" className="btn btn-main" onClick={() => go(2)}>Review <Icon name="chevron" /></button>
+          </>}
+          {step === 2 && (ready ?
+            <button type="button" className="btn btn-main" disabled={busy} onClick={save}>
+              <Icon name="check" /> {busy ? 'Saving…' : exam._id ? 'Save changes' : 'Create exam'}
+            </button> :
+            <button type="button" className="btn btn-main" onClick={() => setupError ? go(0) : incomplete ? go(1, issues.findIndex(Boolean)) : document.getElementById('answer-limits')?.scrollIntoView()}>
+              {setupError ? 'Fix setup' : incomplete ? `Fix question ${issues.findIndex(Boolean) + 1}` : 'Check marks'}
+            </button>)}
         </div>
       </form>
-      {addingBatch && <BatchDialog onClose={() => setAddingBatch(false)} onSaved={async (batch) => {
+      {adding && (
+        <Dialog title={untouched ? 'Choose question type' : 'Add question'} onClose={() => setAdding(false)}>
+          <div className="grid grid-cols-2 gap-2">
+            {kinds.map(type => (
+              <button key={type} type="button" className="btn min-h-16 px-2" onClick={() => add(blank(type))}>
+                <Icon name="plus" /> {labels[type]}
+              </button>
+            ))}
+          </div>
+        </Dialog>
+      )}
+      {addingBatch && <BatchDialog onClose={() => setAddingBatch(false)} onSaved={async batch => {
         assign(batch._id);
         await batches.reload();
       }} />}
       {pasting && (
-        <ImportQuestions
-          initialMode={pasting} current={questions} onClose={() => setPasting(null)}
+        <ImportQuestions initialMode={pasting} current={questions} onClose={() => setPasting(null)}
           onAdd={(rows, incomingLimits) => {
-            const first = rows.find((q) => !questions.includes(q));
-            update(() => rows);
-            setLimits((prev) => ({ ...prev, ...incomingLimits }));
-            if (first) requestAnimationFrame(() => document.getElementById(first.key)?.scrollIntoView({ block: 'start' }));
+            const first = rows.findIndex(q => !questions.includes(q));
+            update(rows);
+            setLimits(prev => ({ ...prev, ...incomingLimits }));
+            go(1, Math.max(0, first));
           }}
         />
       )}
